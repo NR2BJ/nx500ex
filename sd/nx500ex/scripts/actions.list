@@ -37,3 +37,5 @@ t_osd_false|폴스 컬러 켬/끔
 t_osd_neg|네거 미리보기 켬/끔
 t_osd_spot|스팟 미터 켬/끔
 t_osd_crop|크롭 마크 켬/끔
+lvsnap|라이브 뷰 스냅
+t_s1lock|반셔터 고정 켬/끔

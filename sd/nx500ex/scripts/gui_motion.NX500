@@ -1,0 +1,8 @@
+back|gui_shoot2
+button|모션 감지 시작|motion.sh
+num|민감도 (5=예민)|motion_sens|1|5|3||1
+num|장수 (0=계속)|motion_count|0|999|20|장|1,10
+num|찍은 뒤 쉬기|motion_gap|0|600|2|초|1,10
+num|구역 (1=가운데만)|motion_zone|0|1|0||1
+num|밝기 급증 (0=끔)|motion_flash|0|60|0||5
+button|작업 중단|job_stop.sh

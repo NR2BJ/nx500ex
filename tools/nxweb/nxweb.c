@@ -891,17 +891,29 @@ static void handle(int fd)
 int main(int argc, char **argv)
 {
 	int port = 80, opt, ls, one = 1;
+	const char *snap = NULL;
 	struct sockaddr_in sa;
-	while ((opt = getopt(argc, argv, "p:r:s:d")) != -1) {
+	while ((opt = getopt(argc, argv, "p:r:s:dS:")) != -1) {
 		if (opt == 'p') port = atoi(optarg);
 		else if (opt == 'r') webroot = optarg;
 		else if (opt == 's') scripts = optarg;
 		else if (opt == 'd') debug = 1;
-		else { fprintf(stderr, "nxweb [-p port] [-r webroot] [-s scripts] [-d]\n"); return 1; }
+		else if (opt == 'S') snap = optarg;
+		else { fprintf(stderr, "nxweb [-p port] [-r webroot] [-s scripts] [-d] | nxweb -S out.jpg\n"); return 1; }
 	}
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGCHLD, SIG_IGN);
 	lv_init();
+	if (snap) {
+		/* 라이브 뷰 스냅: 지금 화면 (720x480) 을 JPEG 한 장으로 쓰고 끝난다 (서버를 띄우지 않는다. scripts/lvsnap.sh) */
+		unsigned char *p = lv_pick();
+		size_t n = p ? lv_encode(p, 0, 92) : 0;
+		FILE *f;
+		if (!n) { fprintf(stderr, "nxweb: no live view\n"); return 2; }
+		f = fopen(snap, "wb");
+		if (!f || fwrite(lv_jpg, 1, n, f) != n || fclose(f) != 0) { perror(snap); return 1; }
+		return 0;
+	}
 	ls = socket(AF_INET, SOCK_STREAM, 0);
 	listen_fd = ls;
 	setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);

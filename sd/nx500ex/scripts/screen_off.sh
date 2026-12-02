@@ -5,14 +5,18 @@
 # 카메라 자체 절전 (자동 전원 끄기) 은 그대로 돈다. 안전: 최대 4 시간 뒤에는 키가 없어도 걷는다. 이미 덮는 중이면 걷는 쪽으로 동작.
 . "${NX500EX:-/mnt/mmc/nx500ex}/scripts/common.sh"
 PID=/tmp/nx500ex-screenoff.pid
-restore() { [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null; rm -f /tmp/nx500ex-blackout.pid $PID; }
+restore() { [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null; rm -f /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job $PID; }
 if [ -f $PID ] && [ -d /proc/$(cat $PID) ]; then
   kill $(cat $PID) 2>/dev/null; restore; exit 0
 fi
 echo $$ > $PID
 sleep 0.3
-"$D/bin/blackout" < /dev/null > /dev/null 2>&1 &
-echo $! > /tmp/nx500ex-blackout.pid
+if [ -f /tmp/nx500ex-blackout.pid ] && [ -d /proc/$(cat /tmp/nx500ex-blackout.pid) ]; then
+  rm -f /tmp/nx500ex-blackout.job   # 촬영 작업이 띄운 검은 창이 이미 있다: 새로 띄우지 않고 넘겨받는다 (작업이 끝나도 안 걷힘, 키를 누르면 걷힘)
+else
+  "$D/bin/blackout" < /dev/null > /dev/null 2>&1 &
+  echo $! > /tmp/nx500ex-blackout.pid
+fi
 echo "$(date '+%Y-%m-%d %H:%M:%S') screen off" >> "$D/log/jobs.log"
 # nxwake 를 뒤로 돌리고 기다린다: 이 스크립트가 밖에서 죽을 때 (다시 실행해 걷기, screen_wake) nxwake 도 같이 끝내려고.
 # (앞에서 바로 돌리면 셸만 죽고 nxwake 가 4 시간 동안 남았다. 2026-12-02 실기: 남은 것 2개)

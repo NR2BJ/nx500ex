@@ -1,0 +1,9 @@
+back|gui_bulb
+button|ND8 (3스톱)|nd.sh 3
+button|ND64 (6스톱)|nd.sh 6
+button|ND400 (8.6스톱 → 9)|nd.sh 9
+button|ND1000 (10스톱)|nd.sh 10
+button|13스톱 (ND8 + ND1000)|nd.sh 13
+button|15스톱|nd.sh 15
+button|16스톱 (ND64 + ND1000)|nd.sh 16
+button|20스톱|nd.sh 20

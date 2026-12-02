@@ -6,6 +6,7 @@
 # 드라이브는 그동안 단사로 바꿨다가 되돌린다.
 . "${NX500EX:-/mnt/mmc/nx500ex}/scripts/common.sh"
 job_running && { popup "다른 작업 중" 3; exit 0; }
+screen_wake   # 화면 끄기 중이면 걷고 진행: 검은 창이 떠 있으면 팝업이 닫힌 뒤 셔터 키가 안 먹어 첫 장이 안 찍힌다 (2026-12-02 실기)
 NEAR=$(cat /tmp/nx500ex-fs.near 2>/dev/null); FAR=$(cat /tmp/nx500ex-fs.far 2>/dev/null)
 { [ -n "$NEAR" ] && [ -n "$FAR" ]; } || { popup "가까운 끝, 먼 끝을<br>먼저 저장" 3; exit 0; }
 [ "$NEAR" = "$FAR" ] && { popup "두 끝이 같음" 3; exit 0; }

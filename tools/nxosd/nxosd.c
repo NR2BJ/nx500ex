@@ -439,15 +439,17 @@ static int mode_hist(double sec)
 }
 
 #include "assist.inc"
+#include "motion.inc"
 
 int main(int argc, char **argv)
 {
 	struct sigaction sa;
-	if (argc < 2) { fprintf(stderr, "nxosd info | countdown N | text MSG [sec] [scale] | hist [sec] | box x y w h aarrggbb [sec]\n"); return 1; }
+	if (argc < 2) { fprintf(stderr, "nxosd info | countdown N | text MSG [sec] [scale] | hist [sec] | box x y w h aarrggbb [sec] | assist FLAGS | motion [pm=10 t=0 zone=0 thr=12 flash=0]\n"); return 1; }
 	memset(&sa, 0, sizeof sa); sa.sa_handler = on_sig;
 	sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
 	if (getenv("NXOSD_V") || !strcmp(argv[1], "info")) x_verbose = 1;
+	if (!strcmp(argv[1], "motion")) return mode_motion(argc, argv);   /* X 없이 돈다 */
 	dump_path = getenv("NXOSD_DUMP");
 	if (dump_path) { x_w = 720; x_h = 480; } else xconnect();
 	if (!strcmp(argv[1], "info")) {

@@ -90,7 +90,7 @@ jog_shutter_to() {
 screen_wake() {
   for _p in /proc/[0-9]*; do grep -q -a "bin/blackout" $_p/cmdline 2>/dev/null && kill ${_p#/proc/} 2>/dev/null; done
   [ -f /tmp/nx500ex-screenoff.pid ] && kill $(cat /tmp/nx500ex-screenoff.pid) 2>/dev/null
-  rm -f /tmp/nx500ex-screenoff.pid /tmp/nx500ex-blackout.pid
+  rm -f /tmp/nx500ex-screenoff.pid /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job
 }
 # 무음 셔터: 실제 노출이 약 0.2 초에서 멈춘다. 1/5 까지는 맞고, 1/4 는 약 0.2 스톱 모자라고, 그보다 느리면 모두 약 0.2 초,
 # 수 초 이상은 사진이 깨진다 (2026-10-19 RAW 실측, ISO 100 F22 1/10 ~ 2초 14장). 1/5 (셔터 값 37) 보다 느리면 거부
@@ -101,12 +101,19 @@ dial() { set -- $(st cap capdtm getusr DIALMODE 2>/dev/null); echo "$3"; }
 # 작업 중 화면 끄기 (메뉴 체크박스 = auto/screen_dark.sh 가 있으면).
 # 화면 전체를 검은 창(blackout, NX-KS)으로 덮는다. AMOLED 라 검은 화소는 꺼진 것과 같다.
 # (st app bb lcd off 는 실기에서 rc=0 이지만 변화 없었음)
+# 화면 끄기 (screen_off.sh) 로 이미 검은 창이 떠 있으면 새로 띄우지 않고, 작업이 띄운 것 (표식 /tmp/nx500ex-blackout.job) 만 걷는다.
+# (전에는 표식 없이 pid 파일을 덮어써서, 화면 끄기 중에 작업을 돌리면 작업이 끝날 때 화면이 켜진 채 남았다. 2026-12-02 실기)
 lcd_dark() {
   [ -f "$D/scripts/auto/screen_dark.sh" ] || return 0
+  [ -f /tmp/nx500ex-blackout.pid ] && [ -d /proc/$(cat /tmp/nx500ex-blackout.pid) ] && return 0
   "$D/bin/blackout" < /dev/null > /dev/null 2>&1 &
-  echo $! > /tmp/nx500ex-blackout.pid; jlog "blackout on"
+  echo $! > /tmp/nx500ex-blackout.pid; : > /tmp/nx500ex-blackout.job; jlog "blackout on"
 }
-lcd_restore() { [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null; rm -f /tmp/nx500ex-blackout.pid; }
+lcd_restore() {
+  [ -f /tmp/nx500ex-blackout.job ] || return 0
+  [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null
+  rm -f /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job
+}
 # 드라이브: 작업 동안 단사로 바꾸고 끝나면 되돌린다.
 # 연사 상태에서 셔터를 누르는 동안(st 한 번에 0.3~1초) 2~4장씩 찍히고, 카메라가 그것을 연사 묶음으로 보여 주고,
 # 무음 셔터도 적용되지 않았다 (2026-10-19 실기).

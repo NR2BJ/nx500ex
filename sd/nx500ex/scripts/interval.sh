@@ -10,6 +10,7 @@
 #   30초보다 길게는 안 간다. 램핑하는 장은 3~4초 더 걸리므로 (st 명령이 느림) 간격은 10초 이상을 권한다. 짧으면 밀린 만큼 늦게 찍는다. 장마다 셔터 값을 log/interval.csv 에 남긴다 (PC 디플리커용). 끝나면 처음 셔터 값으로 되돌린다.
 . "${NX500EX:-/mnt/mmc/nx500ex}/scripts/common.sh"
 job_running && { popup "다른 작업 중" 3; exit 0; }
+screen_wake   # 화면 끄기 중이면 걷고 진행: 검은 창이 떠 있으면 팝업이 닫힌 뒤 셔터 키가 안 먹어 첫 장이 안 찍힌다 (2026-12-02 실기)
 G=$(conf_get iv_sec 10 2 3600)
 if silent_on && [ "$(shutter_idx)" -lt $SILENT_MIN_IDX ] 2>/dev/null; then
   popup "무음: 1/5초보다 느린 셔터 불가<br>셔터를 빠르게 하세요" 4; exit 0

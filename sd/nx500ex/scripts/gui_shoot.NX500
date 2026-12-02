@@ -2,8 +2,7 @@ back|gui_ini
 page|셀프타이머 >|gui_timer
 page|벌브 (장노출) >|gui_bulb
 page|인터벌 촬영 >|gui_iv
-page|HDR 5장 >|gui_hdr
+page|HDR 브라케팅 >|gui_hdr
 page|포커스 스태킹 >|gui_fstack
 button|작업 중단|job_stop.sh
-checkbox|작업 중 화면 끄기|screen_dark.sh
-checkbox|재생 화면 묶기|group.sh
+page|더 보기 >|gui_shoot2
