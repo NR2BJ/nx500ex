@@ -14,6 +14,9 @@ if [ -f $F ]; then
   rm -f $WP
   keys_release; popup "반셔터 고정 풀림" 1
 else
+  # 먼저 놓고 누른다: 손 반셔터로 고정이 풀린 뒤에도 st key 쪽은 s1 을 누른 것으로 남아 있어서, 그대로 다시 누르면 아무 일도 안 일어났다
+  # (2026-12-02 사용자 실기: 고정 -> 손 반셔터로 풀림 -> 고정 (안 됨) -> 풀림 -> 고정 (됨))
+  keys_release; sleep 0.2
   s1_hold; : > $F
   (
     trap 'kill $W 2>/dev/null; exit 0' TERM

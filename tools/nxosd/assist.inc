@@ -1,6 +1,6 @@
 /* nxosd 의 화면 보조 (assist) 모드. nxosd.c 가 main 앞에서 include 한다. */
 
-struct flags { int zebra, peak, falsec, grid, crop, rgb, wave, neg, spot, level, lzero, any; };
+struct flags { int zebra, peak, falsec, grid, crop, rgb, wave, neg, spot, level, lzero, pzero, any; };
 
 static void flags_parse(const char *line, struct flags *f)
 {
@@ -20,7 +20,10 @@ static void flags_parse(const char *line, struct flags *f)
 		else if (!strcmp(t, "wave")) f->wave = 1;
 		else if (!strcmp(t, "neg")) f->neg = 1;
 		else if (!strcmp(t, "spot")) f->spot = 1;
-		else if (!strcmp(t, "level")) { const char *z = eq ? strchr(eq + 1, ':') : NULL; f->level = v == 2 ? 2 : 1; f->lzero = z ? atoi(z + 1) - 1000 : 0; }   /* level=<방향>:<영점 x10 + 1000> */
+		else if (!strcmp(t, "level")) {   /* level=<방향>:<좌우 영점 x10 + 1000>:<앞뒤 영점 x10 + 1000> */
+			const char *z = eq ? strchr(eq + 1, ':') : NULL, *z2 = z ? strchr(z + 1, ':') : NULL;
+			f->level = v == 2 ? 2 : 1; f->lzero = z ? atoi(z + 1) - 1000 : 0; f->pzero = z2 ? atoi(z2 + 1) - 1000 : 0;
+		}
 		else continue;
 		f->any = 1;
 	}
@@ -233,63 +236,68 @@ static void draw_spot(const unsigned char *f)
 /* 전자 수평계: 가속도계 (bma_2XX accel_data "x, y, z", mg).
  * 2026-12-02 실기: 카메라를 가로로 바로 세웠을 때 (라이브 뷰에 방이 바로 선 모습) 값이 (-2, 4, -1035), 눕혀 두었을 때 (-17, 1033, -24).
  * 그래서 z 가 위아래 (바로 세우면 -1g), y 가 렌즈 축, x 가 좌우. 좌우 기울기는 x 와 z 로, 앞뒤 기울기는 y 로 본다.
- * 기울인 방향과 선이 기우는 방향이 맞는지 (x 의 부호) 는 아직 눈으로 확인하지 못해 뒤집기를 설정으로 둔다: level=1 그대로, level=2 뒤집기.
- * 가장 가까운 90도 자세 (가로, 세로) 를 기준으로 한 편차를 선으로 그린다. */
-/* 가속도계 (mg). 카메라를 가로로 바로 세우면 (-2, 4, -1035), 눕혀 두면 (-17, 1033, -24) (2026-12-02 실기): z 가 위아래, y 가 렌즈 축, x 가 좌우.
- * roll = 가장 가까운 90도 자세에서 벗어난 좌우 기울기 (도, 센서 값 그대로), pitch = 앞뒤 (렌즈가 위를 보면 +) */
-static int level_read(double *roll, double *pitch)
+ * ang = 좌우로 돌아간 각 전체 (도, 센서 값 그대로. 가로로 바로 세우면 0, 세로로 세우면 ±90, 거꾸로면 ±180), pitch = 앞뒤 (렌즈가 위를 보면 +) */
+static int level_read(double *ang, double *pitch)
 {
 	const char *path = getenv("NXOSD_ACCEL");
 	FILE *fp = fopen(path ? path : "/sys/devices/platform/bma_2XX/accel_data", "r");
 	int ax, ay, az;
-	double a, g;
+	double g;
 	if (!fp) return -1;
 	if (fscanf(fp, "%d, %d, %d", &ax, &ay, &az) != 3) { fclose(fp); return -1; }
 	fclose(fp);
 	g = sqrt((double)ax * ax + (double)ay * ay + (double)az * az);
 	if (g < 100) return -1;
-	a = atan2((double)ax, (double)-az) * 180.0 / M_PI;
-	*roll = a - 90.0 * floor(a / 90.0 + 0.5);
+	*ang = atan2((double)ax, (double)-az) * 180.0 / M_PI;
 	*pitch = -asin(ay / g) * 180.0 / M_PI;
 	return 0;
 }
+/* 가장 가까운 90도 자세 (가로, 세로) 에서 벗어난 각 (-45 ~ +45) */
+static double fold90(double a) { return a - 90.0 * floor(a / 90.0 + 0.5); }
 
-/* nxosd level0: 지금 좌우 기울기 (0.4초 평균) 를 "x10 + 1000" 으로 찍는다. 순정 수평계로 수평을 맞춘 채 부르면 그 값이 영점 (conf/osd_lzero) */
+/* nxosd level0: 지금 좌우, 앞뒤 기울기 (0.4초 평균) 를 "x10 + 1000" 두 개로 찍는다. 순정 수평계로 수평을 맞춘 채 부르면 그 값이 영점
+ * (conf/osd_lzero, osd_pzero). 센서가 몸체에 붙은 오차라서 가로든 세로든 같은 값을 쓴다 */
 static int mode_level0(void)
 {
-	double r, p, sum = 0;
+	double r, p, sr = 0, sp = 0;
 	int i, n = 0;
-	for (i = 0; i < 8; i++) { if (level_read(&r, &p) == 0) { sum += r; n++; } usleep(50000); }
+	for (i = 0; i < 8; i++) { if (level_read(&r, &p) == 0) { sr += fold90(r); sp += p; n++; } usleep(50000); }
 	if (!n) return 2;
-	printf("%d\n", (int)floor(sum / n * 10.0 + 0.5) + 1000);
+	printf("%d %d\n", (int)floor(sr / n * 10.0 + 0.5) + 1000, (int)floor(sp / n * 10.0 + 0.5) + 1000);
 	return 0;
 }
 
-/* mode 1: 화면의 선이 실제 수평선처럼 보이게 (카메라를 오른쪽으로 기울이면 선은 왼쪽이 내려감. 2026-12-02 사용자 실기로 부호를 뒤집음), 2: 반대.
- * zero10: 영점 (도 x 10, 센서 값 기준) */
-static void draw_level(int mode, int zero10)
+/* 선은 실제 수평선을 따라간다: 카메라가 돌아간 각 전체만큼 반대로 돈다. 그래서 세로로 세우면 선이 화면에서 세로가 된다 (실제로는 수평).
+ * 예전에는 가장 가까운 90도 자세에서 벗어난 각만 그려서, 45도를 넘는 순간 선이 반대로 뒤집히고 세로 촬영에서는 선이 실제로 수직이었다
+ * (2026-12-02 사용자 실기). 숫자와 색, 기준 눈금은 가장 가까운 자세 기준 (가로면 좌우 눈금, 세로면 위아래 눈금).
+ * mode 1: 카메라를 오른쪽으로 기울이면 선은 왼쪽이 내려감 (사용자 실기로 정한 부호), 2: 반대. zero10, pzero10: 영점 (도 x 10, 센서 값 기준) */
+static void draw_level(int mode, int zero10, int pzero10)
 {
-	static double roll_s, pitch_s;
+	static double ang_s, pitch_s;
 	static int have;
-	int dx, dy, sign = mode == 2 ? 1 : -1;
-	double roll, pitch;
+	int cx = win_w / 2, cy = win_h / 2, dx, dy, k, sign = mode == 2 ? 1 : -1;
+	double ang, pitch, d, dev;
 	char t[32];
 	uint32_t c;
-	if (level_read(&roll, &pitch) != 0) return;
-	roll = (roll - zero10 / 10.0) * sign;
-	if (!have) { roll_s = roll; pitch_s = pitch; have = 1; }
-	if (fabs(roll - roll_s) > 30) roll_s = roll;                             /* 90도 자세가 바뀌는 순간 (+45 -> -45) 은 건너뛴다 */
-	roll_s += (roll - roll_s) * 0.5; pitch_s += (pitch - pitch_s) * 0.5;      /* 떨림 줄이기 */
-	c = fabs(roll_s) < 0.6 ? 0xff30ff50 : 0xffffffff;
-	dx = (int)(150 * cos(roll_s * M_PI / 180.0)); dy = (int)(150 * sin(roll_s * M_PI / 180.0));
-	fill(win_w / 2 - 190, win_h / 2, 30, 2, 0xc0ffffff); fill(win_w / 2 + 160, win_h / 2, 30, 2, 0xc0ffffff);   /* 기준 눈금 */
+	if (level_read(&ang, &pitch) != 0) return;
+	ang = (ang - zero10 / 10.0) * sign; pitch -= pzero10 / 10.0;
+	if (!have) { ang_s = ang; pitch_s = pitch; have = 1; }
+	d = ang - ang_s; d -= 360.0 * floor(d / 360.0 + 0.5);                      /* ±180 을 넘나들어도 가까운 쪽으로 */
+	ang_s += d * 0.5; ang_s -= 360.0 * floor(ang_s / 360.0 + 0.5);            /* 떨림 줄이기 */
+	pitch_s += (pitch - pitch_s) * 0.5;
+	dev = fold90(ang_s);
+	k = (int)floor(ang_s / 90.0 + 0.5);                                      /* 가장 가까운 자세: 짝수 = 가로, 홀수 = 세로 */
+	c = fabs(dev) < 0.6 ? 0xff30ff50 : 0xffffffff;
+	if (k & 1) { fill(cx, cy - 190, 2, 30, 0xc0ffffff); fill(cx, cy + 160, 2, 30, 0xc0ffffff); }   /* 기준 눈금 */
+	else { fill(cx - 190, cy, 30, 2, 0xc0ffffff); fill(cx + 160, cy, 30, 2, 0xc0ffffff); }
 	if (fabs(pitch_s) > 60) {   /* 렌즈가 거의 위나 아래를 보면 좌우 기울기는 뜻이 없다 */
-		text_outline(win_w / 2 + 196, win_h / 2 - 6, pitch_s > 0 ? "P+90" : "P-90", 2, 0xffffffff, 0xc0000000, 1);
+		text_outline(cx + 196, cy - 6, pitch_s > 0 ? "P+90" : "P-90", 2, 0xffffffff, 0xc0000000, 1);
 		return;
 	}
-	line(win_w / 2 - dx, win_h / 2 - dy, win_w / 2 + dx, win_h / 2 + dy, c, 2);
-	snprintf(t, sizeof t, "%+.1f P%+.0f", roll_s, pitch_s);
-	text_outline(win_w / 2 + 196, win_h / 2 - 6, t, 2, c, 0xc0000000, 1);
+	dx = (int)floor(150 * cos(ang_s * M_PI / 180.0) + 0.5); dy = (int)floor(150 * sin(ang_s * M_PI / 180.0) + 0.5);
+	line(cx - dx, cy - dy, cx + dx, cy + dy, c, 2);
+	snprintf(t, sizeof t, "%+.1f P%+.0f", dev, pitch_s);
+	text_outline(cx + 196, cy - 6, t, 2, c, 0xc0000000, 1);
 }
 static int mode_assist(const char *flagfile)
 {
@@ -338,7 +346,7 @@ static int mode_assist(const char *flagfile)
 			if (fl.neg) draw_neg(f);
 			if (fl.spot) draw_spot(f);
 		}
-		if (fl.level) draw_level(fl.level, fl.lzero);
+		if (fl.level) draw_level(fl.level, fl.lzero, fl.pzero);
 		if (once) {
 			FILE *o = fopen(dump_path, "wb");
 			if (!o) die("dump");
