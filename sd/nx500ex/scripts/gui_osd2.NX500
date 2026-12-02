@@ -5,4 +5,5 @@ checkbox|네거 미리보기|osd_neg.sh
 checkbox|크롭 마크|osd_crop.sh
 page|크롭 비율 >|gui_osd_crop
 num|제브라 문턱|osd_zebra|50|100|92|%|1,5
+button|수평계 영점 (지금을 0 으로)|osd_set.sh lzero
 num|수평계 방향 (2=뒤집기)|osd_level|1|2|1||1

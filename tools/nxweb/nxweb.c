@@ -25,6 +25,7 @@
  *   /dcim          JSON: /mnt/mmc/DCIM 의 파일 (이름 내림차순 = 새 것부터, 최대 200). o 는 EXIF 방향 (1, 3, 6, 8)
  *   /dcim/<폴더>/<파일>          그 파일 (JPG, SRW, MP4).
  *                  ?thumb=1 이면 안에 든 작은 미리보기 (JPG 는 EXIF 것, SRW 는 320x216 내장 JPEG. 몇 KB)
+ *                  ?preview=2 는 같은 것을 1/4 크기로 (1620x1080, DC 와 낮은 AC 셋).
  *                  ?preview=1 이면 큰 그림 (JPG 는 자신, SRW 는 6480x4320 내장 JPEG) 의 DC 계수만 풀어 만든 1/8 크기 JPEG (810x540, 방향대로 돌림).
  *                  풀 수 없으면 큰 그림을 그대로 보낸다
  *   /tar?f=<폴더/파일>,<폴더/파일>,...   고른 파일들을 tar 하나로 (압축 없음, 브라우저에서 한 번에 내려받기). 최대 64개
@@ -653,7 +654,7 @@ static void send_range(int fd, int f, long off, long len)
 }
 
 /* 큰 JPEG 의 DC 계수만 풀어 1/8 크기 JPEG 을 만들어 보낸다. 보냈으면 0, 못 만들었으면 -1 (부른 쪽이 원본을 보낸다) */
-static int send_preview(int fd, int f, const struct imginfo *ii)
+static int send_preview(int fd, int f, const struct imginfo *ii, int s2)
 {
 	static struct jenc enc;
 	unsigned char *in, *Y = NULL, *U = NULL, *V = NULL, *y2 = NULL, *u2 = NULL, *v2 = NULL, *out = NULL;
@@ -664,7 +665,7 @@ static int send_preview(int fd, int f, const struct imginfo *ii)
 	if (ii->big_len < 1024 || ii->big_len > 40L * 1024 * 1024) return -1;
 	in = malloc((size_t)ii->big_len);
 	if (!in) return -1;
-	if (pread(f, in, (size_t)ii->big_len, ii->big_off) != ii->big_len || jpg_dc_decode(in, (size_t)ii->big_len, &Y, &U, &V, &w, &h) != 0) { free(in); return -1; }
+	if (pread(f, in, (size_t)ii->big_len, ii->big_off) != ii->big_len || jpg_dc_decode(in, (size_t)ii->big_len, &Y, &U, &V, &w, &h, s2) != 0) { free(in); return -1; }
 	free(in);
 	t1 = ms_now();
 	cw = (w + 1) / 2; ch = (h + 1) / 2;
@@ -681,7 +682,7 @@ static int send_preview(int fd, int f, const struct imginfo *ii)
 	return rc;
 }
 
-/* mode: 0 파일 그대로, 1 작은 미리보기, 2 큰 미리보기 (1/8) */
+/* mode: 0 파일 그대로, 1 작은 미리보기, 2 큰 미리보기 (1/8), 3 더 큰 미리보기 (1/4, 넓은 화면용) */
 static void handle_file(int fd, const char *rel, int mode)
 {
 	char path[1024];
@@ -701,7 +702,7 @@ static void handle_file(int fd, const char *rel, int mode)
 		if (mode == 1) {
 			if (ii.thumb_len <= 0 || ii.thumb_len == ii.big_len) send_head(fd, 204, NULL, 0, NULL);
 			else { send_head(fd, 200, "image/jpeg", ii.thumb_len, "Cache-Control: max-age=86400\r\n"); send_range(fd, f, ii.thumb_off, ii.thumb_len); }
-		} else if (ii.big_len < 1500000 || send_preview(fd, f, &ii) != 0) {   /* 작은 그림은 1/8 로 줄이면 너무 작아 그대로 보낸다 */
+		} else if (ii.big_len < 1500000 || send_preview(fd, f, &ii, mode == 3) != 0) {   /* 작은 그림은 1/8 로 줄이면 너무 작아 그대로 보낸다 */
 			if (ii.big_len > 0) { send_head(fd, 200, "image/jpeg", ii.big_len, NULL); send_range(fd, f, ii.big_off, ii.big_len); }
 			else send_head(fd, 204, NULL, 0, NULL);
 		}
@@ -883,7 +884,7 @@ static void handle(int fd)
 	else if (!strcmp(path, "/status")) handle_status(fd);
 	else if (!strcmp(path, "/actions")) { char p2[1024]; snprintf(p2, sizeof p2, "%s/actions.list", scripts); handle_static_path(fd, p2, "text/plain; charset=utf-8"); }
 	else if (!strcmp(path, "/dcim")) handle_dcim(fd);
-	else if (!strncmp(path, "/dcim/", 6)) handle_file(fd, path + 6, query_get(q, "thumb", v1, sizeof v1)[0] == '1' ? 1 : query_get(q, "preview", v2, sizeof v2)[0] == '1' ? 2 : 0);
+	else if (!strncmp(path, "/dcim/", 6)) handle_file(fd, path + 6, query_get(q, "thumb", v1, sizeof v1)[0] == '1' ? 1 : query_get(q, "preview", v2, sizeof v2)[0] == '1' ? 2 : v2[0] == '2' ? 3 : 0);
 	else if (!strcmp(path, "/tar")) { static char lst[8192]; handle_tar(fd, query_get(q, "f", lst, sizeof lst)); }
 	else handle_static(fd, path + 1);
 }

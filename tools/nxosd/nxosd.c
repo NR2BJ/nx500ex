@@ -24,7 +24,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ipc.h>
 #include <sys/mman.h>
+#include <sys/shm.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
@@ -138,6 +140,8 @@ static const char *dump_path;   /* 시험: X 없이 캔버스만 */
 static uint32_t *prev;
 static int win_x, win_y, win_w, win_h, shape_major = -1;
 static uint32_t *pix;
+static double now(void);
+static unsigned shm_major, shm_seg;   /* MIT-SHM 으로 붙였으면 pix 가 공유 메모리 */
 
 static void win_create(int x, int y, int w, int h)
 {
@@ -173,7 +177,26 @@ static void win_create(int x, int y, int w, int h)
 		b[1] = win; b[2] = 0;
 		xreq((unsigned char)shape_major, 1, b, 4, NULL, 0);   /* ShapeRectangles, 사각형 0개 */
 	}
-	pix = calloc((size_t)w * h, 4);
+	/* 그림은 MIT-SHM 공유 메모리로 넘긴다. 소켓 PutImage 로 한 장 (1.4 MB) 씩 보내면 커널 복사에 CPU 를 다 써서
+	 * 화면 보조가 초당 5장을 못 넘었다 (2026-12-02 실기: 시스템 시간 44%, flush 100~150 ms). 안 되면 예전처럼 소켓으로 */
+	pix = NULL;
+	if (!getenv("NXOSD_NOSHM")) {
+		b[0] = 7; xreq(98, 0, b, 2, "MIT-SHM", 7); xreply(r);
+		if (r[8]) {
+			int id = shmget(IPC_PRIVATE, (size_t)w * h * 4, IPC_CREAT | 0666);
+			void *m = id >= 0 ? shmat(id, NULL, 0) : (void *)-1;
+			if (m != (void *)-1) {
+				int e0 = x_errors;
+				shm_major = r[9]; shm_seg = xid();
+				b[0] = shm_seg; b[1] = (uint32_t)id; b[2] = 0;
+				xreq((unsigned char)shm_major, 1, b, 4, NULL, 0);   /* ShmAttach */
+				xsync();
+				if (x_errors == e0) { pix = m; memset(pix, 0, (size_t)w * h * 4); } else { shm_seg = 0; shmdt(m); }
+			}
+			if (id >= 0) shmctl(id, IPC_RMID, NULL);           /* 서버가 붙은 뒤에 지움 표시: 우리가 죽어도 남지 않는다 */
+		}
+	}
+	if (!pix) pix = calloc((size_t)w * h, 4);
 	b[0] = win; xreq(8, 0, b, 2, NULL, 0);             /* MapWindow */
 	xsync();
 }
@@ -196,10 +219,23 @@ static void win_raise(void)
 }
 
 /* 캔버스의 y0 <= y < y1 줄을 창에 올린다 (요청 길이 한도에 맞춰 띠로 나눠서) */
-static void put_rows(int y0, int y1)
+/* 줄 y0..y1 의 가로 x0..x1 을 창에 보낸다. 공유 메모리면 그 사각형만 (합성 관리자가 다시 섞는 넓이가 줄어든다), 소켓이면 줄 전체 */
+static void put_rect(int y0, int y1, int x0, int x1)
 {
 	int rows_max = (int)((x_maxreq * 4 - 24) / ((size_t)win_w * 4)), y = y0;
 	if (rows_max < 1) rows_max = 1;
+	if (shm_seg) {
+		uint32_t b[9];
+		b[0] = win; b[1] = gc;
+		b[2] = (uint32_t)win_w | ((uint32_t)win_h << 16);          /* 전체 크기 */
+		b[3] = (uint32_t)x0 | ((uint32_t)y0 << 16);                /* 원본 x, y */
+		b[4] = (uint32_t)(x1 - x0) | ((uint32_t)(y1 - y0) << 16);  /* 원본 너비, 높이 */
+		b[5] = (uint32_t)x0 | ((uint32_t)y0 << 16);                /* 대상 x, y */
+		b[6] = win_depth | (2u << 8);                              /* 깊이, ZPixmap, send-event 0 */
+		b[7] = shm_seg; b[8] = 0;                                  /* 오프셋 */
+		xreq((unsigned char)shm_major, 3, b, 10, NULL, 0);         /* ShmPutImage */
+		return;
+	}
 	while (y < y1) {
 		int rows = y1 - y > rows_max ? rows_max : y1 - y;
 		uint32_t b[5];
@@ -211,8 +247,8 @@ static void put_rows(int y0, int y1)
 		y += rows;
 	}
 }
+static void put_rows(int y0, int y1) { put_rect(y0, y1, 0, win_w); }
 
-/* 캔버스 전체를 창에 올린다 */
 static void win_flush(void)
 {
 	if (dump_path) return;
@@ -228,12 +264,29 @@ static int win_flush_dirty(void)
 	size_t rb = (size_t)win_w * 4;
 	if (dump_path) return 0;
 	if (!prev) { prev = calloc((size_t)win_w * win_h, 4); win_raise(); put_rows(0, win_h); memcpy(prev, pix, rb * win_h); xsync(); return win_h; }
-	for (y = 0; y <= win_h; y++) {
-		int diff = y < win_h && memcmp(pix + (size_t)y * win_w, prev + (size_t)y * win_w, rb) != 0;
-		if (diff && start < 0) start = y;
-		if (!diff && start >= 0) { put_rows(start, y); memcpy(prev + (size_t)start * win_w, pix + (size_t)start * win_w, rb * (y - start)); n += y - start; start = -1; }
+	{
+		int bx0 = win_w, bx1 = 0;
+		for (y = 0; y <= win_h; y++) {
+			const uint32_t *a = pix + (size_t)y * win_w, *b = prev + (size_t)y * win_w;
+			int diff = y < win_h && memcmp(a, b, rb) != 0;
+			if (diff) {
+				int l = 0, r = win_w - 1;
+				while (a[l] == b[l]) l++;
+				while (a[r] == b[r]) r--;
+				if (l < bx0) bx0 = l;
+				if (r + 1 > bx1) bx1 = r + 1;
+				if (start < 0) start = y;
+			}
+			/* 바뀐 줄이 이어지는 묶음마다 (또는 64줄마다) 그 가로 범위만 보낸다 */
+			if (start >= 0 && (!diff || y - start >= 64)) {
+				int end = diff ? y + 1 : y;
+				put_rect(start, end, bx0, bx1);
+				memcpy(prev + (size_t)start * win_w, pix + (size_t)start * win_w, rb * (end - start));
+				n += end - start; start = -1; bx0 = win_w; bx1 = 0;
+			}
+		}
 	}
-	win_raise();
+	{ static double last_raise; double t = now(); if (t - last_raise > 1.0) { win_raise(); last_raise = t; } }   /* 매번 올리면 바뀐 게 없어도 28 ms 가 든다 (실기) */
 	xsync();
 	return n;
 }
@@ -292,6 +345,7 @@ static const off_t LV_ADDR[] = { 0xbbaea500, 0xbbb68e00, 0xbbbe7700, 0xbba6bc00 
 static unsigned char *lv_map[NLV];
 static unsigned lv_hash[NLV];
 static int lv_cur = -1;
+static double lv_last_change;   /* 어느 버퍼든 내용이 바뀐 마지막 시각 (라이브 뷰가 살아 있는지) */
 
 static unsigned char *lv_file;
 
@@ -308,6 +362,7 @@ static void lv_init(void)
 	}
 	fd = open("/dev/mem", O_RDONLY | O_SYNC);
 	if (fd < 0) die("/dev/mem");
+	lv_last_change = now();
 	for (i = 0; i < NLV; i++) {
 		off_t pa = LV_ADDR[i] & ~(off_t)4095;
 		void *p = mmap(NULL, FRAME_SIZE + 4096, PROT_READ, MAP_SHARED, fd, pa);
@@ -328,7 +383,7 @@ static unsigned char *lv_pick(void)
 			 * 새 프레임이 와도 값이 같아 낡은 버퍼를 계속 골랐다 (2026-12-02 nxweb 실기) */
 			for (j = 0; j < FRAME_W * FRAME_H; j += 61) h = h * 31 + lv_map[i][j];
 			if (!h) h = 1;
-			if (lv_hash[i] != 0 && h != lv_hash[i]) lv_cur = i;
+			if (lv_hash[i] != 0 && h != lv_hash[i]) { lv_cur = i; lv_last_change = now(); }
 			lv_hash[i] = h;
 		}
 		if (lv_cur >= 0) break;
@@ -453,6 +508,7 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 	if (getenv("NXOSD_V") || !strcmp(argv[1], "info")) x_verbose = 1;
 	if (!strcmp(argv[1], "motion")) return mode_motion(argc, argv);   /* X 없이 돈다 */
+	if (!strcmp(argv[1], "level0")) return mode_level0();
 	dump_path = getenv("NXOSD_DUMP");
 	if (dump_path) { x_w = 720; x_h = 480; } else xconnect();
 	if (!strcmp(argv[1], "info")) {
@@ -461,6 +517,8 @@ int main(int argc, char **argv)
 		xreq(98, 0, b, 2, "SHAPE", 5); xreply(r);
 		printf("SHAPE present %d major %d\n", r[8], r[9]);
 		if (r[8]) { unsigned char q[32]; xreq(r[9], 0, NULL, 1, NULL, 0); xreply(q); printf("SHAPE version %d.%d\n", q[8] | (q[9] << 8), q[10] | (q[11] << 8)); }
+		{ static const char *en[] = { "MIT-SHM", "Composite", "RENDER", "DAMAGE", "XFIXES", "DRI2", "XVideo", "BIG-REQUESTS" }; unsigned e;
+		  for (e = 0; e < sizeof en / sizeof *en; e++) { uint32_t q[1] = { (uint32_t)strlen(en[e]) }; xreq(98, 0, q, 2, en[e], strlen(en[e])); xreply(r); printf("%s present %d major %d\n", en[e], r[8], r[9]); } }
 		return 0;
 	}
 	if (!strcmp(argv[1], "countdown")) mode_countdown(argc > 2 ? atoi(argv[2]) : 5);

@@ -5,7 +5,9 @@
 # 장수 (conf/motion_count, 0 = 중단할 때까지), 촬영 뒤 쉬는 시간 (conf/motion_gap 초),
 # 구역 (conf/motion_zone 1 = 가운데 절반만), 밝기 급증 (conf/motion_flash N: 평균 밝기가 N 넘게 오르면 촬영. 번개, 불꽃. 0 = 끔).
 # 인터벌처럼 반셔터를 누른 채 두고 셔터만 누른다: 시작할 때 한 번 초점과 노출이 잡히고 그 뒤로는 다시 잡지 않아 늦지 않게 찍힌다.
-# 찍은 직후에는 화면이 흔들리므로 nxosd 가 1.5초 조용해질 때까지 기다린 뒤 다시 감시한다.
+# 처음 한 번은 nxosd 가 1.5초 조용해질 때까지 기다리며 잡음 크기를 잰다 (그동안 화면 밖으로 비켜난다).
+# 두 번째 장부터는 조용해지기를 기다리지 않고 (arm=0) 라이브 뷰가 다시 흐르면 0.5초 뒤 바로 감시한다: 대상이 계속 움직이면 쉬는 시간마다 계속 찍힌다.
+# (전에는 매번 조용해지기를 기다려서, 계속 움직이면 문턱만 올라가 두 장 뒤로 안 찍혔다. 2026-12-02 사용자 실기)
 # P/A/S 모드의 자동 노출 변화, 깜빡이는 조명, 어두운 곳의 잡음은 움직임으로 잡힐 수 있다 (잡음은 nxosd 가 문턱을 올려 맞춘다).
 . "${NX500EX:-/mnt/mmc/nx500ex}/scripts/common.sh"
 job_running && { popup "다른 작업 중" 3; exit 0; }
@@ -26,7 +28,7 @@ OUT=/tmp/nx500ex-motion.out
   MP=""
   fin() { [ -n "$MP" ] && kill $MP 2>/dev/null; keys_release; lcd_restore; drive_restore; group_done; rm -f $JOBPID $OUT $OUT.err; }
   trap 'trap "" TERM; jlog "motion stopped after $k"; fin; exit 0' TERM
-  k=0; miss=0
+  k=0; miss=0; THR=""
   sleep 4
   drive_save; drive_single
   group_mark
@@ -35,13 +37,14 @@ OUT=/tmp/nx500ex-motion.out
   jlog "motion start sens=$SENS pm=$PM count=$C gap=$GAP zone=$ZONE flash=$FLASH wait=${W}s"
   lcd_dark
   while [ "$C" -eq 0 ] || [ $k -lt "$C" ]; do
-    "$D/bin/nxosd" motion pm=$PM zone=$ZONE flash=$FLASH > $OUT 2> $OUT.err &
+    "$D/bin/nxosd" motion pm=$PM zone=$ZONE flash=$FLASH ${THR:+thr=$THR arm=0} > $OUT 2> $OUT.err &
     MP=$!; wait $MP; rc=$?; MP=""
     if [ $rc -ne 0 ]; then
       jlog "motion: detector ended rc=$rc"; fin
       [ $rc -eq 2 ] && popup "라이브 뷰를 못 읽음" 3
       exit 0
     fi
+    _t=$(sed -n 's/.* thr \([0-9]*\).*/\1/p' $OUT); [ -n "$_t" ] && THR=$_t
     _n=$(dcim_count); s2_click
     if wait_file $_n $W; then
       k=$((k + 1)); miss=0

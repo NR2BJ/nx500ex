@@ -3,6 +3,7 @@
  * /dev/input/event0, event1 (nxkeys 가 읽는 같은 장치) 에서 EV_KEY 누름 (value 1) 이 오면 0 으로 끝난다. 시간이 다 되면 1.
  * 처음 얼마 동안은 무시한다 (이 프로그램을 띄운 키의 떼기 이벤트에 바로 깨지 않게).
  * 환경 NXWAKE_IGNORE="125,126" 처럼 주면 그 키 코드의 누름은 무시한다 (벌브가 GPIO 로 누르는 반셔터 125, 셔터 126).
+ * 환경 NXWAKE_ONLY="125,126" 처럼 주면 그 키 코드의 누름에만 깬다 (반셔터 고정이 손으로 누른 셔터를 알아채려고).
  * 환경 NXWAKE_TOUCH=1 이면 터치 화면 (/dev/input/event2) 의 어떤 입력에도 0 으로 끝난다 (자동 화면 끄기가 손 댄 것을 알아채려고).
  * (입력 장치를 여는 것은 GPIO 로 누른 셔터에 영향이 없다: 누른 채 이 프로그램을 띄워도 DIR 레지스터 그대로, 2026-10-26 실기)
  */
@@ -22,8 +23,9 @@ int main(int argc, char **argv)
 	long grace = argc > 1 ? atol(argv[1]) : 500, limit = argc > 2 ? atol(argv[2]) * 1000L : 0, t0 = now_ms();
 	struct pollfd p[3];
 	int np = 2;
-	int i, ignore[16], nign = 0;
-	const char *ig = getenv("NXWAKE_IGNORE");
+	int i, ignore[16], nign = 0, only[16], nonly = 0;
+	const char *ig = getenv("NXWAKE_IGNORE"), *on = getenv("NXWAKE_ONLY");
+	while (on && *on && nonly < 16) { only[nonly++] = atoi(on); on = strchr(on, ','); if (on) on++; }
 	while (ig && *ig && nign < 16) { ignore[nign++] = atoi(ig); ig = strchr(ig, ','); if (ig) ig++; }
 	p[0].fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
 	p[1].fd = open("/dev/input/event1", O_RDONLY | O_NONBLOCK);
@@ -42,6 +44,7 @@ int main(int argc, char **argv)
 				if (ev.type == EV_KEY && ev.value == 1 && now_ms() - t0 >= grace) {
 					int k, skip = 0;
 					for (k = 0; k < nign; k++) if (ignore[k] == ev.code) skip = 1;
+					if (nonly) { skip = 1; for (k = 0; k < nonly; k++) if (only[k] == ev.code) skip = 0; }
 					if (skip) continue;
 					if (argc > 3) printf("key %d\n", ev.code);
 					return 0;

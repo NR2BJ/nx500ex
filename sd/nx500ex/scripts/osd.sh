@@ -1,7 +1,7 @@
 #!/bin/sh
 # 화면 보조 (bin/nxosd assist, tools/nxosd): 라이브 뷰 위에 제브라, 피킹, 격자 같은 보조 표시를 겹친다. 여러 개를 한꺼번에 켤 수 있다.
 #   osd.sh on <이름> [값]   osd.sh off <이름>   osd.sh off all (메뉴의 "모두 끄기": 체크박스 표식도 지움)
-# 이름: zebra (값 = 밝기 문턱 0~255) peak false grid crop (값 = 가로/세로 x 1000) rgb wave neg spot level (값 = 1 그대로, 2 방향 뒤집기)
+# 이름: zebra (값 = 밝기 문턱 0~255) peak false grid crop (값 = 가로/세로 x 1000) rgb wave neg spot level (값 = 방향:영점. 방향 1 그대로, 2 뒤집기)
 # 켜 둔 것의 목록은 /tmp/nx500ex-osd.flags 한 줄 (쉼표로 구분). nxosd 가 1초마다 다시 읽고, 비면 스스로 끝난다.
 # 메뉴 체크박스는 osd_<이름>.sh / off_osd_<이름>.sh 가 이 스크립트를 부른다 (켠 것은 scripts/auto 에 남아 다음 부팅에도 켜진다).
 # 화면 끄기 (blackout) 중에는 nxosd 가 그리기를 쉰다. 값은 표시용 라이브 뷰 기준이라 RAW 와는 다를 수 있다.
@@ -24,7 +24,7 @@ else
     case "$NAME" in
       zebra) [ -n "$VAL" ] || VAL=$(( $(conf_get osd_zebra 92 50 100) * 255 / 100 )) ;;
       crop) [ -n "$VAL" ] || VAL=$(conf_get osd_crop 2390 500 4000) ;;
-      level) [ -n "$VAL" ] || VAL=$(conf_get osd_level 1 1 2) ;;
+      level) [ -n "$VAL" ] || VAL="$(conf_get osd_level 1 1 2):$(conf_get osd_lzero 1000 550 1450)" ;;   # 방향:영점 (도 x 10 + 1000, osd_set.sh lzero 가 잼)
     esac
     NEW="$NEW$NAME${VAL:+=$VAL}"
   fi
@@ -34,7 +34,8 @@ echo "$NEW" > $FLAGS.tmp; mv $FLAGS.tmp $FLAGS      # /tmp 는 램 디스크라 
 if [ -n "$NEW" ]; then
   if ! { [ -f $PID ] && [ -d /proc/$(cat $PID) ]; }; then
     [ -x "$D/bin/nxosd" ] || { popup "nxosd 없음" 2; exit 0; }
-    nice -n 10 "$D/bin/nxosd" assist $FLAGS < /dev/null > /dev/null 2>&1 &
+    # 우선순위는 보통 (nice 0). nice 10 으로는 초당 3장, 보통이면 6~8장 (2026-12-02 실기). 카메라 앱은 nice -10 이라 밀리지 않는다
+    "$D/bin/nxosd" assist $FLAGS < /dev/null > /dev/null 2>&1 &
     echo $! > $PID
   fi
 else

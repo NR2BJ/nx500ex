@@ -144,12 +144,23 @@ async function statusLoop() {
 
 // 사진. 작은 그림은 파일 안의 미리보기 (?thumb=1: JPG 는 EXIF, SRW 는 320x216 내장 JPEG), 누르면 1/8 크기 미리보기 (?preview=1, 810x540 쯤).
 // 원본은 "원본 내려받기" 로만 받는다 (SRW 한 장 35 MB 쯤)
-let glist = [], gidx = -1;
+let glist = [], gidx = -1, bigTimer = 0;
 function showBig(i) {
   if (i < 0 || i >= glist.length) return;
   gidx = i;
   const f = glist[i], isVid = /\.mp4$/i.test(f.n);
-  $('#big').src = isVid ? '' : `/dcim/${f.n}?preview=1`;
+  // 먼저 1/8 (810x540, 1초쯤) 을 보이고, 넓은 화면 (PC) 이면 0.6초 머문 뒤 1/4 (1620x1080, 2초쯤) 을 받아 바꿔 끼운다
+  // (2026-12-02 사용자: PC 에서 작다. 빨리 넘길 때는 큰 것을 받지 않아 카메라가 밀리지 않는다)
+  clearTimeout(bigTimer);
+  const big = $('#big'), url = `/dcim/${f.n}`;
+  big.src = isVid ? '' : `${url}?preview=1`;
+  if (!isVid && window.innerWidth * (window.devicePixelRatio || 1) > 1000) {
+    bigTimer = setTimeout(() => {
+      const im = new Image();
+      im.onload = () => { if (gidx === i && !$('#viewer').classList.contains('hidden')) big.src = im.src; };
+      im.src = `${url}?preview=2`;
+    }, 600);
+  }
   $('#bigname').textContent = `${f.n}  (${(f.s / 1048576).toFixed(1)} MB)  ${i + 1} / ${glist.length}`;
   $('#dl').href = `/dcim/${f.n}`; $('#dl').download = f.n.split('/').pop();
   $('#viewer').classList.remove('hidden');

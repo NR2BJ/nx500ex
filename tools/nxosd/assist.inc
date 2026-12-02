@@ -1,6 +1,6 @@
 /* nxosd 의 화면 보조 (assist) 모드. nxosd.c 가 main 앞에서 include 한다. */
 
-struct flags { int zebra, peak, falsec, grid, crop, rgb, wave, neg, spot, level, any; };
+struct flags { int zebra, peak, falsec, grid, crop, rgb, wave, neg, spot, level, lzero, any; };
 
 static void flags_parse(const char *line, struct flags *f)
 {
@@ -20,7 +20,7 @@ static void flags_parse(const char *line, struct flags *f)
 		else if (!strcmp(t, "wave")) f->wave = 1;
 		else if (!strcmp(t, "neg")) f->neg = 1;
 		else if (!strcmp(t, "spot")) f->spot = 1;
-		else if (!strcmp(t, "level")) f->level = v == 2 ? 2 : 1;
+		else if (!strcmp(t, "level")) { const char *z = eq ? strchr(eq + 1, ':') : NULL; f->level = v == 2 ? 2 : 1; f->lzero = z ? atoi(z + 1) - 1000 : 0; }   /* level=<방향>:<영점 x10 + 1000> */
 		else continue;
 		f->any = 1;
 	}
@@ -41,16 +41,19 @@ static inline void px(int x, int y, uint32_t c) { if (x >= 0 && x < win_w && y >
 
 static void line(int x0, int y0, int x1, int y1, uint32_t c, int thick)
 {
-	int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy, i, j;
-	for (;;) {
+	/* 브레젠험. 예전에는 2*err 를 한 번만 구해 두지 않고 두 번째 비교에서 바뀐 err 를 써서, 기울기에 따라 끝점을 지나쳐 영영 안 끝났다
+	 * (2026-12-02 사용자 실기: 수평계를 크게 기울이면 멈추고, 끄고 켜면 멈춘 창 위에 새 것이 겹침). 만약을 위해 걸음 수도 막는다 */
+	int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy, i, j, guard = 4000;
+	while (guard-- > 0) {
+		int e2;
 		for (j = 0; j < thick; j++) for (i = 0; i < thick; i++) px(x0 + i, y0 + j, c);
 		if (x0 == x1 && y0 == y1) break;
-		if (2 * err >= dy) { err += dy; x0 += sx; }
-		if (2 * err <= dx) { err += dx; y0 += sy; }
+		e2 = 2 * err;
+		if (e2 >= dy) { err += dy; x0 += sx; }
+		if (e2 <= dx) { err += dx; y0 += sy; }
 	}
 }
 
-/* NV12 한 화소를 RGB 로 (BT.601 전범위) */
 static inline void yuv_rgb(const unsigned char *f, int x, int y, int *v)
 {
 	const unsigned char *uv = f + (size_t)FRAME_W * FRAME_H + (size_t)(y / 2) * FRAME_W + (x & ~1);
@@ -232,26 +235,51 @@ static void draw_spot(const unsigned char *f)
  * 그래서 z 가 위아래 (바로 세우면 -1g), y 가 렌즈 축, x 가 좌우. 좌우 기울기는 x 와 z 로, 앞뒤 기울기는 y 로 본다.
  * 기울인 방향과 선이 기우는 방향이 맞는지 (x 의 부호) 는 아직 눈으로 확인하지 못해 뒤집기를 설정으로 둔다: level=1 그대로, level=2 뒤집기.
  * 가장 가까운 90도 자세 (가로, 세로) 를 기준으로 한 편차를 선으로 그린다. */
-static void draw_level(int mode)
+/* 가속도계 (mg). 카메라를 가로로 바로 세우면 (-2, 4, -1035), 눕혀 두면 (-17, 1033, -24) (2026-12-02 실기): z 가 위아래, y 가 렌즈 축, x 가 좌우.
+ * roll = 가장 가까운 90도 자세에서 벗어난 좌우 기울기 (도, 센서 값 그대로), pitch = 앞뒤 (렌즈가 위를 보면 +) */
+static int level_read(double *roll, double *pitch)
 {
 	const char *path = getenv("NXOSD_ACCEL");
 	FILE *fp = fopen(path ? path : "/sys/devices/platform/bma_2XX/accel_data", "r");
-	static double roll_s, pitch_s;
-	static int have;
-	int ax, ay, az, dx, dy, sign = mode == 2 ? -1 : 1;
-	double a, roll, pitch, g;
-	char t[32];
-	uint32_t c;
-	if (!fp) return;
-	if (fscanf(fp, "%d, %d, %d", &ax, &ay, &az) != 3) { fclose(fp); return; }
+	int ax, ay, az;
+	double a, g;
+	if (!fp) return -1;
+	if (fscanf(fp, "%d, %d, %d", &ax, &ay, &az) != 3) { fclose(fp); return -1; }
 	fclose(fp);
 	g = sqrt((double)ax * ax + (double)ay * ay + (double)az * az);
-	if (g < 100) return;
+	if (g < 100) return -1;
 	a = atan2((double)ax, (double)-az) * 180.0 / M_PI;
-	roll = (a - 90.0 * floor(a / 90.0 + 0.5)) * sign;
-	pitch = asin(ay / g) * 180.0 / M_PI;
+	*roll = a - 90.0 * floor(a / 90.0 + 0.5);
+	*pitch = -asin(ay / g) * 180.0 / M_PI;
+	return 0;
+}
+
+/* nxosd level0: 지금 좌우 기울기 (0.4초 평균) 를 "x10 + 1000" 으로 찍는다. 순정 수평계로 수평을 맞춘 채 부르면 그 값이 영점 (conf/osd_lzero) */
+static int mode_level0(void)
+{
+	double r, p, sum = 0;
+	int i, n = 0;
+	for (i = 0; i < 8; i++) { if (level_read(&r, &p) == 0) { sum += r; n++; } usleep(50000); }
+	if (!n) return 2;
+	printf("%d\n", (int)floor(sum / n * 10.0 + 0.5) + 1000);
+	return 0;
+}
+
+/* mode 1: 화면의 선이 실제 수평선처럼 보이게 (카메라를 오른쪽으로 기울이면 선은 왼쪽이 내려감. 2026-12-02 사용자 실기로 부호를 뒤집음), 2: 반대.
+ * zero10: 영점 (도 x 10, 센서 값 기준) */
+static void draw_level(int mode, int zero10)
+{
+	static double roll_s, pitch_s;
+	static int have;
+	int dx, dy, sign = mode == 2 ? 1 : -1;
+	double roll, pitch;
+	char t[32];
+	uint32_t c;
+	if (level_read(&roll, &pitch) != 0) return;
+	roll = (roll - zero10 / 10.0) * sign;
 	if (!have) { roll_s = roll; pitch_s = pitch; have = 1; }
-	roll_s += (roll - roll_s) * 0.4; pitch_s += (pitch - pitch_s) * 0.4;      /* 떨림 줄이기 */
+	if (fabs(roll - roll_s) > 30) roll_s = roll;                             /* 90도 자세가 바뀌는 순간 (+45 -> -45) 은 건너뛴다 */
+	roll_s += (roll - roll_s) * 0.5; pitch_s += (pitch - pitch_s) * 0.5;      /* 떨림 줄이기 */
 	c = fabs(roll_s) < 0.6 ? 0xff30ff50 : 0xffffffff;
 	dx = (int)(150 * cos(roll_s * M_PI / 180.0)); dy = (int)(150 * sin(roll_s * M_PI / 180.0));
 	fill(win_w / 2 - 190, win_h / 2, 30, 2, 0xc0ffffff); fill(win_w / 2 + 160, win_h / 2, 30, 2, 0xc0ffffff);   /* 기준 눈금 */
@@ -263,12 +291,13 @@ static void draw_level(int mode)
 	snprintf(t, sizeof t, "%+.1f P%+.0f", roll_s, pitch_s);
 	text_outline(win_w / 2 + 196, win_h / 2 - 6, t, 2, c, 0xc0000000, 1);
 }
-
 static int mode_assist(const char *flagfile)
 {
 	struct flags fl;
-	double next_load = 0;
-	int once = dump_path != NULL;
+	static unsigned char fbuf[FRAME_SIZE];
+	double next_load = 0, tp[3] = { 0, 0, 0 }, acc[4] = { 0, 0, 0, 0 }, tprof = now();
+	double period = getenv("NXOSD_PERIOD") ? atof(getenv("NXOSD_PERIOD")) : 0.1;   /* 라이브 뷰를 따라가는 표시 (제브라, 피킹, 폴스 컬러) 의 갱신 간격 */
+	int once = dump_path != NULL, prof = getenv("NXOSD_PROF") != NULL, nacc = 0;
 	if (!flags_load(flagfile, &fl) && access(flagfile, F_OK) != 0) flags_parse(flagfile, &fl);   /* 파일이 아니면 깃발 문자열로 */
 	if (!fl.any) return 0;
 	lv_init();
@@ -287,6 +316,15 @@ static int mode_assist(const char *flagfile)
 		if (access("/tmp/nx500ex-blackout.pid", F_OK) == 0) { win_flush_dirty(); usleep(500000); continue; }   /* 화면 끄기 중에는 아무것도 안 그림 */
 		f = lv_pick();
 		dynamic = fl.zebra || fl.peak || fl.falsec || fl.rgb || fl.wave || fl.neg || fl.spot || fl.level;
+		/* 라이브 뷰가 멈춰 있으면 (재생 화면, 노출 중) 아무것도 안 그린다. 전에는 마지막 프레임의 빗금이 재생 화면 위에 남았다 (2026-12-02 사용자 실기) */
+		if (!once && !lv_file && t0 - lv_last_change > 0.8) { win_flush_dirty(); usleep(150000); continue; }
+		tp[0] = now();
+		if (f && !lv_file && (fl.zebra || fl.peak || fl.falsec || fl.rgb || fl.wave || fl.neg || fl.spot)) {
+			/* /dev/mem 매핑은 캐시가 안 걸려 화소마다 읽으면 수십 ms 가 든다. 한 번 통째로 복사해 놓고 읽는다 (색이 필요 없으면 밝기 평면만) */
+			memcpy(fbuf, f, (fl.rgb || fl.neg || fl.spot) ? FRAME_SIZE : FRAME_W * FRAME_H);
+			f = fbuf;
+		}
+		tp[1] = now();
 		if (f) {
 			if (fl.falsec) draw_false(f);
 			if (fl.zebra) draw_zebra(f, fl.zebra);
@@ -300,7 +338,7 @@ static int mode_assist(const char *flagfile)
 			if (fl.neg) draw_neg(f);
 			if (fl.spot) draw_spot(f);
 		}
-		if (fl.level) draw_level(fl.level);
+		if (fl.level) draw_level(fl.level, fl.lzero);
 		if (once) {
 			FILE *o = fopen(dump_path, "wb");
 			if (!o) die("dump");
@@ -309,8 +347,14 @@ static int mode_assist(const char *flagfile)
 			fclose(o);
 			return 0;
 		}
+		tp[2] = now();
 		win_flush_dirty();
-		{ double left = (dynamic ? 0.2 : 1.0) - (now() - t0); if (left < 0.03) left = 0.03; usleep((useconds_t)(left * 1e6)); }
+		if (prof) {
+			double t = now();
+			acc[0] += tp[1] - tp[0]; acc[1] += tp[2] - tp[1]; acc[2] += t - tp[2]; acc[3] += t - t0; nacc++;
+			if (t - tprof >= 2.0) { fprintf(stderr, "assist %.1f fps: copy %.1f draw %.1f flush %.1f total %.1f ms\n", nacc / (t - tprof), acc[0] * 1000 / nacc, acc[1] * 1000 / nacc, acc[2] * 1000 / nacc, acc[3] * 1000 / nacc); acc[0] = acc[1] = acc[2] = acc[3] = 0; nacc = 0; tprof = t; }
+		}
+		{ double left = ((fl.zebra || fl.peak || fl.falsec) ? period : dynamic ? 0.15 : 1.0) - (now() - t0); if (left < 0.03) left = 0.03; usleep((useconds_t)(left * 1e6)); }
 	}
 	return 0;
 }

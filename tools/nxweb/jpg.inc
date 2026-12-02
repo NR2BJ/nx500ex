@@ -329,9 +329,12 @@ static inline int jd_sym(struct jbr *b, const struct jhuf *h)
 }
 
 /* j (n 바이트) 를 풀어 1/8 크기 그림을 만든다. *Y (ow x oh), *U, *V ((ow+1)/2 x (oh+1)/2) 는 malloc (부른 쪽이 free). 성공 0 */
-static int jpg_dc_decode(const unsigned char *j, size_t n, unsigned char **Y, unsigned char **U, unsigned char **V, int *ow, int *oh)
+/* s2 = 0: DC 만 써서 1/8 크기. s2 = 1: DC 와 가장 낮은 AC 셋 (가로, 세로, 대각) 으로 블록마다 2x2 화소를 만들어 1/4 크기.
+ * 2x2 값은 8x8 역변환 결과를 4x4 씩 평균한 것과 같다: DC/8 ± 0.11327 H ± 0.11327 V ± 0.10263 HV (0.6407 = cos 네 점의 평균) */
+static int jpg_dc_decode(const unsigned char *j, size_t n, unsigned char **Y, unsigned char **U, unsigned char **V, int *ow, int *oh, int s2)
 {
 	static struct jhuf hd[4], ha[4];
+	int qac[4][3] = { { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 } }, S = s2 ? 2 : 1;
 	int qdc[4] = { 1, 1, 1, 1 }, W = 0, H = 0, nc = 0, ch[4] = { 1, 1, 1, 1 }, cv[4] = { 1, 1, 1, 1 }, ctq[4] = { 0 }, cid[4] = { 0 }, ctd[4] = { 0 }, cta[4] = { 0 };
 	int hmax = 1, vmax = 1, ri = 0, mcux, mcuy, mx, my, c, i, k, pred[4] = { 0, 0, 0, 0 }, pw[4], ph[4], left, w8, h8, cw, chh, x, y, rc = -1;
 	unsigned char *pl[4] = { NULL, NULL, NULL, NULL };
@@ -346,7 +349,7 @@ static int jpg_dc_decode(const unsigned char *j, size_t n, unsigned char **Y, un
 		if (p + 2 + len > n) return -1;
 		if (m == 0xdb) {
 			size_t q = p + 4;
-			while (q < p + 2 + len) { int pq = j[q] >> 4, tq = j[q] & 15; if (tq < 4) qdc[tq] = pq ? (j[q + 1] << 8) | j[q + 2] : j[q + 1]; q += 1 + (pq ? 128 : 64); }
+			while (q < p + 2 + len) { int pq = j[q] >> 4, tq = j[q] & 15; if (tq < 4) { static const int zi[3] = { 1, 2, 4 }; int a; qdc[tq] = pq ? (j[q + 1] << 8) | j[q + 2] : j[q + 1]; for (a = 0; a < 3; a++) qac[tq][a] = pq ? (j[q + 1 + zi[a] * 2] << 8) | j[q + 2 + zi[a] * 2] : j[q + 1 + zi[a]]; } q += 1 + (pq ? 128 : 64); }
 		} else if (m == 0xc0 || m == 0xc1) {
 			if (j[p + 4] != 8) return -1;
 			H = (j[p + 5] << 8) | j[p + 6]; W = (j[p + 7] << 8) | j[p + 8]; nc = j[p + 9];
@@ -377,7 +380,7 @@ static int jpg_dc_decode(const unsigned char *j, size_t n, unsigned char **Y, un
 	if (W < 8 || H < 8 || !nc) return -1;
 	for (c = 0; c < nc; c++) if (ctd[c] > 3 || cta[c] > 3 || !hd[ctd[c]].ok || !ha[cta[c]].ok || ch[c] < 1 || cv[c] < 1 || ch[c] > 4 || cv[c] > 4) return -1;
 	mcux = (W + 8 * hmax - 1) / (8 * hmax); mcuy = (H + 8 * vmax - 1) / (8 * vmax);
-	for (c = 0; c < nc; c++) { pw[c] = mcux * ch[c]; ph[c] = mcuy * cv[c]; pl[c] = malloc((size_t)pw[c] * ph[c]); if (!pl[c]) goto out; }
+	for (c = 0; c < nc; c++) { pw[c] = mcux * ch[c] * S; ph[c] = mcuy * cv[c] * S; pl[c] = malloc((size_t)pw[c] * ph[c]); if (!pl[c]) goto out; }
 	b.p = j + p; b.end = j + n; b.acc = 0; b.n = 0; b.marker = 0;
 	left = ri;
 	for (my = 0; my < mcuy; my++) for (mx = 0; mx < mcux; mx++) {
@@ -394,23 +397,38 @@ static int jpg_dc_decode(const unsigned char *j, size_t n, unsigned char **Y, un
 				int s = jd_sym(&b, dcT), v = 0;
 				if (s < 0 || s > 15) goto out;
 				if (s) { jd_fill(&b); v = (int)(b.acc >> (32 - s)); b.acc <<= s; b.n -= s; if (v < (1 << (s - 1))) v -= (1 << s) - 1; }
+				int ac[3] = { 0, 0, 0 }, dq;
 				pred[c] += v;
-				v = 128 + ((pred[c] * qdc[ctq[c]] + 4) >> 3);
-				pl[c][(size_t)(my * cv[c] + bv) * pw[c] + mx * ch[c] + bh] = (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v);
+				dq = pred[c] * qdc[ctq[c]];
 				for (k = 1; k < 64;) {
-					int rs = jd_sym(&b, acT), r, sz;
+					int rs = jd_sym(&b, acT), r, sz, pos;
 					if (rs < 0) goto out;
 					r = rs >> 4; sz = rs & 15;
 					if (!sz) { if (r != 15) break; k += 16; continue; }
-					k += r + 1;
-					jd_fill(&b); b.acc <<= sz; b.n -= sz;
+					pos = k + r; k = pos + 1;
+					jd_fill(&b);
+					if (S == 2 && (pos == 1 || pos == 2 || pos == 4)) {
+						int av = (int)(b.acc >> (32 - sz));
+						if (av < (1 << (sz - 1))) av -= (1 << sz) - 1;
+						ac[pos == 4 ? 2 : pos - 1] = av * qac[ctq[c]][pos == 4 ? 2 : pos - 1];
+					}
+					b.acc <<= sz; b.n -= sz;
+				}
+				if (S == 1) {
+					v = 128 + ((dq + 4) >> 3);
+					pl[c][(size_t)(my * cv[c] + bv) * pw[c] + mx * ch[c] + bh] = (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v);
+				} else {
+					int base = dq * 512 + 2048 + (128 << 12), hh = ac[0] * 464, vv = ac[1] * 464, xx = ac[2] * 420, q4[4], t;
+					unsigned char *o = pl[c] + (size_t)((my * cv[c] + bv) * 2) * pw[c] + (mx * ch[c] + bh) * 2;
+					q4[0] = base + hh + vv + xx; q4[1] = base - hh + vv - xx; q4[2] = base + hh - vv - xx; q4[3] = base - hh - vv + xx;
+					for (t = 0; t < 4; t++) { int p4 = q4[t] >> 12; o[(t >> 1) * pw[c] + (t & 1)] = (unsigned char)(p4 < 0 ? 0 : p4 > 255 ? 255 : p4); }
 				}
 			}
 		}
 		if (ri) left--;
 	}
 	/* 밝기 평면을 그림 크기로 자르고, 색 평면은 4:2:0 크기로 맞춘다 */
-	w8 = ((W + 7) / 8) * ch[0] / hmax; h8 = ((H + 7) / 8) * cv[0] / vmax;
+	w8 = ((W * S + 7) / 8) * ch[0] / hmax; h8 = ((H * S + 7) / 8) * cv[0] / vmax;
 	if (w8 > pw[0]) w8 = pw[0];
 	if (h8 > ph[0]) h8 = ph[0];
 	cw = (w8 + 1) / 2; chh = (h8 + 1) / 2;

@@ -19,9 +19,9 @@ busy() {
   [ "$(cat /sys/kernel/debug/pmu/hevc/state 2>/dev/null)" = ON ] && return 0
   return 1
 }
-jlog "screen auto start ($(conf_get screen_auto_sec 60 10 3600)s)"
+jlog "screen auto start ($(conf_get screen_auto_sec 60 2 3600)s)"
 while :; do
-  N=$(conf_get screen_auto_sec 60 10 3600)
+  N=$(conf_get screen_auto_sec 60 2 3600)
   NXWAKE_TOUCH=1 "$D/bin/nxwake" 0 "$N" &
   WPID=$!
   wait $WPID; R=$?
