@@ -11,7 +11,9 @@ case "$N" in ''|*[!0-9]*) N=5 ;; esac
 [ "$N" -gt 60 ] && N=60
 L=/sys/devices/platform/leds-gpio/leds/af/brightness
 [ -f "$D/scripts/auto/timer_lamp.sh" ] || L=/dev/null
-popup "셀프타이머 ${N}초" "$N"
+# 남은 초를 화면 가운데 큰 숫자로 (bin/nxosd, tools/nxosd). 없으면 예전처럼 팝업
+if [ -x "$D/bin/nxosd" ]; then "$D/bin/nxosd" countdown "$N" > /dev/null 2>&1 &
+else popup "셀프타이머 ${N}초" "$N"; fi
 (
   i=1; while [ $i -lt "$N" ]; do echo 1 > $L; sleep 0.5; echo 0 > $L; sleep 0.5; i=$((i+1)); done
   for i in 1 2 3 4 5; do echo 1 > $L; sleep 0.1; echo 0 > $L; sleep 0.1; done

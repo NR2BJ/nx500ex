@@ -5,7 +5,7 @@
 D=/mnt/mmc/nx500ex
 mkdir -p $D/log
 LOG=$D/log/boot.log
-[ -f $LOG ] && [ $(wc -c < $LOG) -gt 200000 ] && mv $LOG $LOG.old
+[ -f $LOG ] && [ $(wc -c < $LOG) -gt 200000 ] && { rm -f $LOG.old; mv $LOG $LOG.old; }
 now() { echo "$(date '+%Y-%m-%d %H:%M:%S') up=$(cut -d' ' -f1 /proc/uptime)"; }
 log() { echo "$(now) $*" >> $LOG; sync; }
 log "boot.sh start"

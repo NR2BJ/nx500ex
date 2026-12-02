@@ -1,0 +1,421 @@
+/*
+ * nxosd: 카메라 화면 위에 투명 창으로 그리는 오버레이 (X11). 카메라 UI 위에 뜨고 입력 (터치, 키) 은 그대로 통과시킨다.
+ * Xlib 없이 X 프로토콜을 직접 말한다 (정적 musl 바이너리, 카메라의 X 는 -ac 라 인증 없음, 소켓 /tmp/.X11-unix/X0).
+ *
+ *   nxosd info                     화면 구성 (루트 깊이, 32비트 비주얼, SHAPE 확장) 을 찍고 끝
+ *   nxosd countdown N              가운데에 큰 숫자 N, N-1, ... 1 을 1초씩 보이고 끝 (셀프타이머)
+ *   nxosd text "글" [초] [배율]    아래쪽에 글 한 줄 (ASCII 대문자, 숫자, 기호) 을 초 동안 보이고 끝
+ *   nxosd hist [초]                R, G, B 채널별 히스토그램과 클리핑 비율 (라이브 뷰 버퍼, 0 = 죽을 때까지)
+ *   nxosd box x y w h aarrggbb [초]  시험용 색 사각형
+ *
+ * 창: override-redirect (창 관리자가 건드리지 않음), 깊이 32 비주얼이면 알파가 살아 라이브 뷰가 비친다.
+ * 입력 통과: SHAPE 확장의 입력 영역을 빈 것으로 (ShapeInput). 죽을 때는 소켓이 닫히며 창도 사라진다.
+ * 라이브 뷰: 표시용 NV12 720x480 버퍼 네 곳 (/dev/mem, nxweb 와 같은 주소) 중 방금 바뀐 것.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+/* ---------- X11 ---------- */
+static int xfd = -1;
+static unsigned xseq, xid_base, xid_mask, xid_next;
+static unsigned x_root, x_root_visual, x_root_depth, x_w, x_h, x_maxreq, x_argb_visual;
+static int x_errors, x_verbose;
+
+static void die(const char *m) { fprintf(stderr, "nxosd: %s (%s)\n", m, strerror(errno)); exit(2); }
+
+static void xwrite(const void *b, size_t n)
+{
+	const char *p = b;
+	while (n) {
+		ssize_t k = write(xfd, p, n);
+		if (k < 0) { if (errno == EINTR) continue; die("X write"); }
+		p += k; n -= (size_t)k;
+	}
+}
+
+static void xread(void *b, size_t n)
+{
+	char *p = b;
+	while (n) {
+		ssize_t k = read(xfd, p, n);
+		if (k < 0) { if (errno == EINTR) continue; die("X read"); }
+		if (k == 0) { errno = 0; die("X closed"); }
+		p += k; n -= (size_t)k;
+	}
+}
+
+static unsigned xid(void) { return xid_base | (xid_next++ & xid_mask); }
+
+/* 요청 하나를 보낸다. words = 4바이트 단위 길이 (머리 포함) */
+static void xreq(unsigned char op, unsigned char data, const uint32_t *body, unsigned words, const void *extra, size_t extra_len)
+{
+	uint32_t head = op | ((uint32_t)data << 8) | ((uint32_t)(words + (extra_len + 3) / 4) << 16);
+	static const char pad[3];
+	xwrite(&head, 4);
+	if (words > 1) xwrite(body, (words - 1) * 4);
+	if (extra_len) { xwrite(extra, extra_len); if (extra_len & 3) xwrite(pad, 4 - (extra_len & 3)); }
+	xseq++;
+}
+
+/* 응답 하나를 기다린다 (그 사이 온 오류는 세고, 이벤트는 버림). reply 에 32바이트 */
+static void xreply(unsigned char *reply)
+{
+	unsigned char b[32];
+	for (;;) {
+		xread(b, 32);
+		if (b[0] == 1) {
+			uint32_t extra; memcpy(&extra, b + 4, 4);
+			memcpy(reply, b, 32);
+			while (extra--) { char t[4]; xread(t, 4); }
+			return;
+		}
+		if (b[0] == 0) {
+			x_errors++;
+			if (x_verbose) fprintf(stderr, "X error code=%d major=%d minor=%d seq=%d\n", b[1], b[10], b[8] | (b[9] << 8), b[2] | (b[3] << 8));
+		}
+	}
+}
+
+/* 왕복 한 번 (GetInputFocus) 으로 앞의 요청이 다 처리되게 하고 오류를 걷는다 */
+static void xsync(void) { unsigned char r[32]; xreq(43, 0, NULL, 1, NULL, 0); xreply(r); }
+
+static void xconnect(void)
+{
+	struct sockaddr_un a;
+	unsigned char h[8], *d, *p;
+	uint16_t vlen, len;
+	int nformats, i, j, ndepths;
+	static const unsigned char hello[12] = { 'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+	xfd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (xfd < 0) die("socket");
+	memset(&a, 0, sizeof a); a.sun_family = AF_UNIX; strcpy(a.sun_path, "/tmp/.X11-unix/X0");
+	if (connect(xfd, (struct sockaddr *)&a, sizeof a) < 0) die("X connect");
+	xwrite(hello, 12);
+	xread(h, 8);
+	memcpy(&len, h + 6, 2);
+	d = malloc((size_t)len * 4 + 4);
+	xread(d, (size_t)len * 4);
+	if (h[0] != 1) { errno = 0; die("X refused"); }
+	memcpy(&xid_base, d + 4, 4); memcpy(&xid_mask, d + 8, 4);
+	memcpy(&vlen, d + 16, 2);
+	{ uint16_t m; memcpy(&m, d + 18, 2); x_maxreq = m; }
+	nformats = d[21];
+	p = d + 32 + ((vlen + 3) & ~3) + nformats * 8;      /* 첫 화면 */
+	memcpy(&x_root, p, 4);
+	{ uint16_t w, hh; memcpy(&w, p + 20, 2); memcpy(&hh, p + 22, 2); x_w = w; x_h = hh; }
+	memcpy(&x_root_visual, p + 32, 4);
+	x_root_depth = p[38]; ndepths = p[39];
+	p += 40;
+	for (i = 0; i < ndepths; i++) {
+		int depth = p[0]; uint16_t nv; memcpy(&nv, p + 2, 2);
+		p += 8;
+		for (j = 0; j < nv; j++, p += 24) {
+			uint32_t vid, rm; memcpy(&vid, p, 4); memcpy(&rm, p + 8, 4);
+			if (x_verbose) printf("depth %d visual 0x%x class %d red 0x%x\n", depth, vid, p[4], rm);
+			if (depth == 32 && p[4] == 4 && !x_argb_visual) x_argb_visual = vid;   /* TrueColor */
+		}
+	}
+	free(d);
+}
+
+static unsigned win, gc, win_depth;
+static int win_x, win_y, win_w, win_h, shape_major = -1;
+static uint32_t *pix;
+
+static void win_create(int x, int y, int w, int h)
+{
+	uint32_t b[16];
+	unsigned visual = x_root_visual, cmap = 0;
+	unsigned char r[32];
+	win_depth = x_root_depth;
+	if (x_root_depth != 32 && x_argb_visual) {
+		visual = x_argb_visual; win_depth = 32; cmap = xid();
+		b[0] = cmap; b[1] = x_root; b[2] = visual;
+		xreq(78, 0, b, 4, NULL, 0);                    /* CreateColormap */
+	}
+	win = xid(); win_x = x; win_y = y; win_w = w; win_h = h;
+	b[0] = win; b[1] = x_root;
+	b[2] = (uint32_t)(x & 0xffff) | ((uint32_t)(y & 0xffff) << 16);
+	b[3] = (uint32_t)w | ((uint32_t)h << 16);
+	b[4] = 0 | (1u << 16);                             /* 테두리 0, InputOutput */
+	b[5] = visual;
+	b[6] = 0x2 | 0x8 | 0x200 | (cmap ? 0x2000 : 0);    /* 배경 픽셀, 테두리 픽셀, override-redirect, 컬러맵 */
+	b[7] = 0; b[8] = 0; b[9] = 1; b[10] = cmap;
+	xreq(1, (unsigned char)win_depth, b, cmap ? 12 : 11, NULL, 0);   /* CreateWindow */
+	gc = xid();
+	b[0] = gc; b[1] = win; b[2] = 0;
+	xreq(55, 0, b, 4, NULL, 0);                        /* CreateGC */
+	/* 입력 통과: SHAPE 확장의 입력 영역을 빈 것으로 */
+	b[0] = 5;                                          /* 이름 길이 */
+	xreq(98, 0, b, 2, "SHAPE", 5);                     /* QueryExtension */
+	xreply(r);
+	if (r[8]) {
+		shape_major = r[9];
+		b[0] = 0 | (2u << 8);                          /* op Set, kind Input */
+		b[1] = win; b[2] = 0;
+		xreq((unsigned char)shape_major, 1, b, 4, NULL, 0);   /* ShapeRectangles, 사각형 0개 */
+	}
+	pix = calloc((size_t)w * h, 4);
+	b[0] = win; xreq(8, 0, b, 2, NULL, 0);             /* MapWindow */
+	xsync();
+}
+
+/* 창 모양을 사각형 목록으로 자른다 (합성이 없을 때 창이 덮는 자리의 카메라 UI 를 지우지 않도록). n = 0 이면 안 자름 */
+static void win_shape(const int16_t *rects, int n)
+{
+	uint32_t b[3];
+	if (shape_major < 0 || n <= 0) return;
+	b[0] = 0 | (0u << 8); b[1] = win; b[2] = 0;       /* op Set, kind Bounding */
+	xreq((unsigned char)shape_major, 1, b, 4, rects, (size_t)n * 8);
+}
+
+static void win_raise(void)
+{
+	uint32_t b[3];
+	b[0] = win; b[1] = 0x40; b[2] = 0;                 /* stack-mode Above */
+	xreq(12, 0, b, 4, NULL, 0);
+}
+
+/* 캔버스 전체를 창에 올린다 (요청 길이 한도에 맞춰 띠로 나눠서) */
+static void win_flush(void)
+{
+	int rows_max = (int)((x_maxreq * 4 - 24) / ((size_t)win_w * 4)), y = 0;
+	if (rows_max < 1) rows_max = 1;
+	win_raise();
+	while (y < win_h) {
+		int rows = win_h - y > rows_max ? rows_max : win_h - y;
+		uint32_t b[5];
+		b[0] = win; b[1] = gc;
+		b[2] = (uint32_t)win_w | ((uint32_t)rows << 16);
+		b[3] = 0 | ((uint32_t)y << 16);
+		b[4] = 0 | (win_depth << 8);                   /* left-pad 0, 깊이 */
+		xreq(72, 2, b, 6, pix + (size_t)y * win_w, (size_t)rows * win_w * 4);   /* PutImage ZPixmap */
+		y += rows;
+	}
+	xsync();
+}
+
+/* ---------- 그리기 ---------- */
+static void fill(int x, int y, int w, int h, uint32_t c)
+{
+	int i, j;
+	for (j = y; j < y + h; j++) {
+		if (j < 0 || j >= win_h) continue;
+		for (i = x; i < x + w; i++) if (i >= 0 && i < win_w) pix[(size_t)j * win_w + i] = c;
+	}
+}
+
+/* 5x7 글꼴 (열 단위, 비트 0 이 윗줄). 0x20 ~ 0x5a */
+static const unsigned char FONT[][5] = {
+	{0,0,0,0,0},{0,0,0x5f,0,0},{0,7,0,7,0},{0x14,0x7f,0x14,0x7f,0x14},{0x24,0x2a,0x7f,0x2a,0x12},{0x23,0x13,8,0x64,0x62},{0x36,0x49,0x55,0x22,0x50},{0,5,3,0,0},
+	{0,0x1c,0x22,0x41,0},{0,0x41,0x22,0x1c,0},{0x14,8,0x3e,8,0x14},{8,8,0x3e,8,8},{0,0x50,0x30,0,0},{8,8,8,8,8},{0,0x60,0x60,0,0},{0x20,0x10,8,4,2},
+	{0x3e,0x51,0x49,0x45,0x3e},{0,0x42,0x7f,0x40,0},{0x42,0x61,0x51,0x49,0x46},{0x21,0x41,0x45,0x4b,0x31},{0x18,0x14,0x12,0x7f,0x10},{0x27,0x45,0x45,0x45,0x39},{0x3c,0x4a,0x49,0x49,0x30},{1,0x71,9,5,3},
+	{0x36,0x49,0x49,0x49,0x36},{6,0x49,0x49,0x29,0x1e},{0,0x36,0x36,0,0},{0,0x56,0x36,0,0},{8,0x14,0x22,0x41,0},{0x14,0x14,0x14,0x14,0x14},{0,0x41,0x22,0x14,8},{2,1,0x51,9,6},
+	{0x32,0x49,0x79,0x41,0x3e},{0x7e,0x11,0x11,0x11,0x7e},{0x7f,0x49,0x49,0x49,0x36},{0x3e,0x41,0x41,0x41,0x22},{0x7f,0x41,0x41,0x22,0x1c},{0x7f,0x49,0x49,0x49,0x41},{0x7f,9,9,9,1},{0x3e,0x41,0x49,0x49,0x7a},
+	{0x7f,8,8,8,0x7f},{0,0x41,0x7f,0x41,0},{0x20,0x40,0x41,0x3f,1},{0x7f,8,0x14,0x22,0x41},{0x7f,0x40,0x40,0x40,0x40},{0x7f,2,0xc,2,0x7f},{0x7f,4,8,0x10,0x7f},{0x3e,0x41,0x41,0x41,0x3e},
+	{0x7f,9,9,9,6},{0x3e,0x41,0x51,0x21,0x5e},{0x7f,9,0x19,0x29,0x46},{0x46,0x49,0x49,0x49,0x31},{1,1,0x7f,1,1},{0x3f,0x40,0x40,0x40,0x3f},{0x1f,0x20,0x40,0x20,0x1f},{0x3f,0x40,0x38,0x40,0x3f},
+	{0x63,0x14,8,0x14,0x63},{7,8,0x70,8,7},{0x61,0x51,0x49,0x45,0x43},
+};
+
+/* 글 한 줄. s 배율, 글자 간격 6s. 돌려주는 값은 그린 너비 */
+static int text(int x, int y, const char *t, int s, uint32_t c)
+{
+	int x0 = x;
+	for (; *t; t++, x += 6 * s) {
+		int ch = (unsigned char)*t, col, row;
+		if (ch >= 'a' && ch <= 'z') ch -= 32;
+		if (ch < 0x20 || ch > 0x5a) ch = '?';
+		for (col = 0; col < 5; col++)
+			for (row = 0; row < 7; row++)
+				if (FONT[ch - 0x20][col] & (1 << row)) fill(x + col * s, y + row * s, s, s, c);
+	}
+	return x - x0;
+}
+
+/* 테두리 있는 글 (어두운 그림자를 사방에 먼저) */
+static void text_outline(int x, int y, const char *t, int s, uint32_t c, uint32_t shadow, int o)
+{
+	int dx, dy;
+	for (dy = -o; dy <= o; dy += o) for (dx = -o; dx <= o; dx += o) if (dx || dy) text(x + dx, y + dy, t, s, shadow);
+	text(x, y, t, s, c);
+}
+
+/* ---------- 라이브 뷰 ---------- */
+#define FRAME_W 720
+#define FRAME_H 480
+#define FRAME_SIZE (FRAME_W * FRAME_H * 3 / 2)
+static const off_t LV_ADDR[] = { 0xbbaea500, 0xbbb68e00, 0xbbbe7700, 0xbba6bc00 };
+#define NLV 4
+static unsigned char *lv_map[NLV];
+static unsigned lv_hash[NLV];
+static int lv_cur = -1;
+
+static void lv_init(void)
+{
+	int fd = open("/dev/mem", O_RDONLY | O_SYNC), i;
+	if (fd < 0) die("/dev/mem");
+	for (i = 0; i < NLV; i++) {
+		off_t pa = LV_ADDR[i] & ~(off_t)4095;
+		void *p = mmap(NULL, FRAME_SIZE + 4096, PROT_READ, MAP_SHARED, fd, pa);
+		lv_map[i] = p == MAP_FAILED ? NULL : (unsigned char *)p + (LV_ADDR[i] - pa);
+	}
+	close(fd);
+}
+
+static unsigned char *lv_pick(void)
+{
+	int i, j, pass;
+	for (pass = 0; pass < 2; pass++) {
+		for (i = 0; i < NLV; i++) {
+			unsigned h = 0;
+			if (!lv_map[i]) continue;
+			for (j = 0; j < FRAME_W * 2; j++) h += lv_map[i][j];
+			if (lv_hash[i] != 0 && h != lv_hash[i]) lv_cur = i;
+			lv_hash[i] = h;
+		}
+		if (lv_cur >= 0) break;
+		usleep(40000);
+	}
+	if (lv_cur < 0 && lv_map[0]) lv_cur = 0;
+	return lv_cur >= 0 ? lv_map[lv_cur] : NULL;
+}
+
+/* ---------- 모드 ---------- */
+static volatile sig_atomic_t stop;
+static void on_sig(int s) { (void)s; stop = 1; }
+
+static double now(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_sec + t.tv_usec / 1e6; }
+
+static int mode_countdown(int n)
+{
+	const int S = 26, W = 2 * 6 * S + 16, H = 7 * S + 16;
+	win_create(((int)x_w - W) / 2, ((int)x_h - H) / 2 - 20, W, H);
+	for (; n >= 1 && !stop; n--) {
+		char t[8]; int tw;
+		double until = now() + 1.0;
+		snprintf(t, sizeof t, "%d", n);
+		tw = (int)strlen(t) * 6 * S - S;
+		memset(pix, 0, (size_t)win_w * win_h * 4);
+		text_outline((W - tw) / 2, 8, t, S, n <= 3 ? 0xffff5030 : 0xffffffff, 0xc0000000, 4);
+		win_flush();
+		while (now() < until && !stop) usleep(20000);
+	}
+	return 0;
+}
+
+static int mode_text(const char *msg, double sec, int s)
+{
+	int tw = (int)strlen(msg) * 6 * s, W = tw + 4 * s, H = 11 * s;
+	double until = now() + sec;
+	if (W > (int)x_w) W = (int)x_w;
+	win_create(((int)x_w - W) / 2, (int)x_h - H - 60, W, H);
+	fill(0, 0, W, H, 0xb0000000);
+	text(2 * s, 2 * s, msg, s, 0xffffffff);
+	win_flush();
+	while ((sec <= 0 || now() < until) && !stop) { usleep(200000); win_raise(); xsync(); }
+	return 0;
+}
+
+static int mode_box(int x, int y, int w, int h, uint32_t c, double sec)
+{
+	double until = now() + sec;
+	win_create(x, y, w, h);
+	fill(0, 0, w, h, c);
+	win_flush();
+	while (now() < until && !stop) usleep(100000);
+	return 0;
+}
+
+/* 채널별 히스토그램. 라이브 뷰를 4 화소 간격으로 떠 RGB 로 바꿔 (BT.601 전범위) 128 칸으로 센다 */
+static int mode_hist(double sec)
+{
+	enum { BINS = 128, GH = 44, PAD = 6, LBL = 62 };
+	const int W = PAD + BINS + PAD + LBL, H = PAD + 3 * (GH + PAD);
+	static const uint32_t COL[3] = { 0xffff4040, 0xff40e040, 0xff5080ff };
+	static const char NAME[3] = { 'R', 'G', 'B' };
+	double until = now() + sec;
+	lv_init();
+	win_create((int)x_w - W - 8, (int)x_h - H - 70, W, H);
+	while ((sec <= 0 || now() < until) && !stop) {
+		unsigned hist[3][BINS], clip[3] = { 0, 0, 0 }, total = 0, peak;
+		int mx[3] = { 0, 0, 0 }, c, i, x, y;
+		unsigned char *f = lv_pick();
+		memset(hist, 0, sizeof hist);
+		if (f) for (y = 0; y < FRAME_H; y += 4) {
+			const unsigned char *yp = f + (size_t)y * FRAME_W, *uv = f + (size_t)FRAME_W * FRAME_H + (size_t)(y / 2) * FRAME_W;
+			for (x = 0; x < FRAME_W; x += 4) {
+				int Y = yp[x], U = uv[x & ~1] - 128, V = uv[(x & ~1) + 1] - 128, v[3];
+				v[0] = Y + ((359 * V) >> 8);
+				v[1] = Y - ((88 * U + 183 * V) >> 8);
+				v[2] = Y + ((454 * U) >> 8);
+				for (c = 0; c < 3; c++) {
+					int k = v[c] < 0 ? 0 : v[c] > 255 ? 255 : v[c];
+					hist[c][k >> 1]++;
+					if (k >= 250) clip[c]++;
+					if (k > mx[c]) mx[c] = k;
+				}
+				total++;
+			}
+		}
+		memset(pix, 0, (size_t)win_w * win_h * 4);
+		fill(0, 0, W, H, 0xa0000000);
+		for (c = 0; c < 3; c++) {
+			int gy = PAD + c * (GH + PAD);
+			char t[16];
+			unsigned pct10 = total ? clip[c] * 1000 / total : 0;
+			peak = 1;
+			for (i = 1; i < BINS - 1; i++) if (hist[c][i] > peak) peak = hist[c][i];   /* 양 끝 칸은 눈금에서 뺌 */
+			fill(PAD, gy + GH, BINS, 1, 0xff808080);
+			for (i = 0; i < BINS; i++) {
+				int hgt = (int)((unsigned long long)hist[c][i] * GH / peak);
+				if (hgt > GH) hgt = GH;
+				fill(PAD + i, gy + GH - hgt, 1, hgt, COL[c]);
+			}
+			if (pct10 >= 5) fill(PAD + BINS - 3, gy, 3, GH, 0xffffffff);          /* 0.5% 넘게 날아가면 오른쪽 끝에 흰 막대 */
+			snprintf(t, sizeof t, "%c %d", NAME[c], mx[c]);
+			text(PAD + BINS + PAD, gy + 2, t, 2, COL[c]);
+			snprintf(t, sizeof t, "%u.%u%%", pct10 / 10, pct10 % 10);
+			text(PAD + BINS + PAD, gy + 22, t, 2, pct10 >= 5 ? 0xffffffff : 0xffa0a0a0);
+		}
+		win_flush();
+		usleep(250000);
+	}
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	struct sigaction sa;
+	if (argc < 2) { fprintf(stderr, "nxosd info | countdown N | text MSG [sec] [scale] | hist [sec] | box x y w h aarrggbb [sec]\n"); return 1; }
+	memset(&sa, 0, sizeof sa); sa.sa_handler = on_sig;
+	sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
+	signal(SIGPIPE, SIG_IGN);
+	if (getenv("NXOSD_V") || !strcmp(argv[1], "info")) x_verbose = 1;
+	xconnect();
+	if (!strcmp(argv[1], "info")) {
+		unsigned char r[32]; uint32_t b[1] = { 5 };
+		printf("root 0x%x %ux%u depth %u visual 0x%x argb_visual 0x%x maxreq %u\n", x_root, x_w, x_h, x_root_depth, x_root_visual, x_argb_visual, x_maxreq);
+		xreq(98, 0, b, 2, "SHAPE", 5); xreply(r);
+		printf("SHAPE present %d major %d\n", r[8], r[9]);
+		if (r[8]) { unsigned char q[32]; xreq(r[9], 0, NULL, 1, NULL, 0); xreply(q); printf("SHAPE version %d.%d\n", q[8] | (q[9] << 8), q[10] | (q[11] << 8)); }
+		return 0;
+	}
+	if (!strcmp(argv[1], "countdown")) mode_countdown(argc > 2 ? atoi(argv[2]) : 5);
+	else if (!strcmp(argv[1], "text")) mode_text(argc > 2 ? argv[2] : "NXOSD", argc > 3 ? atof(argv[3]) : 3, argc > 4 ? atoi(argv[4]) : 3);
+	else if (!strcmp(argv[1], "hist")) mode_hist(argc > 2 ? atof(argv[2]) : 0);
+	else if (!strcmp(argv[1], "box") && argc >= 7) mode_box(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), (uint32_t)strtoul(argv[6], NULL, 16), argc > 7 ? atof(argv[7]) : 3);
+	else return 1;
+	if (x_errors) fprintf(stderr, "nxosd: X errors %d\n", x_errors);
+	(void)win_shape;
+	return 0;
+}

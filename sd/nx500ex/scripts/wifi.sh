@@ -20,7 +20,7 @@
 # 한 번 붙으면 촬영 화면에서도 유지된다. 텔넷/FTP 는 WiFi 와 무관하게 떠 있으므로 붙는 순간부터 접속된다.
 . "${NX500EX:-/mnt/mmc/nx500ex}/scripts/common.sh"
 LOG="$D/log/wifi.log"
-[ -f "$LOG" ] && [ "$(wc -c < "$LOG" | tr -d ' ')" -gt 200000 ] && mv "$LOG" "$LOG.old"
+[ -f "$LOG" ] && [ "$(wc -c < "$LOG" | tr -d ' ')" -gt 200000 ] && { rm -f "$LOG.old"; mv "$LOG" "$LOG.old"; }
 wl() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; sync; }
 DB="dbus-send --system --print-reply"
 WPID=/tmp/nx500ex-wifi.pid

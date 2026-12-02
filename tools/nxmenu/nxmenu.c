@@ -251,6 +251,7 @@ static void keymap_set(const char *event, const char *id)
 	}
 	if (strcmp(id, "none") != 0) fprintf(out, "%s=%s\n", event, id);
 	fclose(out);
+	remove(path);   /* 이 카메라의 exFAT 은 있는 이름 위로 rename 하면 옛 항목이 남아 같은 이름이 쌓인다 (2026-12-02 실기) */
 	rename(tmp, path);
 	sync();
 }
