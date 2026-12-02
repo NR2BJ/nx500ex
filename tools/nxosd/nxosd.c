@@ -324,7 +324,10 @@ static unsigned char *lv_pick(void)
 		for (i = 0; i < NLV; i++) {
 			unsigned h = 0;
 			if (!lv_map[i]) continue;
-			for (j = 0; j < FRAME_W * 2; j++) h += lv_map[i][j];
+			/* 밝기 평면 전체에서 61 바이트마다 떠서 섞는다 (nxweb 과 같은 방법). 첫 두 줄의 합만 보면 움직임 없는 어두운 장면에서
+			 * 새 프레임이 와도 값이 같아 낡은 버퍼를 계속 골랐다 (2026-12-02 nxweb 실기) */
+			for (j = 0; j < FRAME_W * FRAME_H; j += 61) h = h * 31 + lv_map[i][j];
+			if (!h) h = 1;
 			if (lv_hash[i] != 0 && h != lv_hash[i]) lv_cur = i;
 			lv_hash[i] = h;
 		}
