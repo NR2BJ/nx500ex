@@ -36,8 +36,31 @@ function nv12ToRgba(buf, low, full) {
   }
   ctx.putImageData(img, 0, 0);
 }
+// 라이브 뷰는 기본이 JPEG 스트림 (/lv.mjpg 를 <img> 에 그대로. 원본 NV12 의 1/10 ~ 1/30 크기라 빠르다).
+// "원본 (느림)" 을 켜면 예전 방식 (NV12 를 받아 캔버스에 그림). 탭이 가려지거나 멈춤이면 스트림을 끊는다 (카메라가 쉬게).
+const lvimg = $('#lvimg');
+let streamUrl = '';
+function wantStream() { return !$('#rawlv').checked && !$('#pause').checked && !document.hidden && $('#live').classList.contains('on'); }
+function syncStream() {
+  const raw = $('#rawlv').checked;
+  cv.classList.toggle('hidden', !raw); lvimg.classList.toggle('hidden', raw); $('#fullrangel').classList.toggle('hidden', !raw);
+  const url = wantStream() ? ('/lv.mjpg?fps=' + ($('#lowq').checked ? '15&s=2&q=50' : '10&q=60')) : '';
+  if (url === streamUrl) return;
+  streamUrl = url;
+  lvimg.src = url ? url + '&t=' + Date.now() : '';
+  if (!raw) $('#lvinfo').textContent = url ? ($('#lowq').checked ? '스트림 360x240' : '스트림 720x480') : '멈춤';
+}
+['#rawlv', '#pause', '#lowq'].forEach(id => $(id).addEventListener('change', syncStream));
+document.addEventListener('visibilitychange', syncStream);
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', syncStream));
+lvimg.onerror = () => { if (streamUrl) { streamUrl = ''; $('#lvinfo').textContent = '스트림 끊김, 다시 연결'; setTimeout(syncStream, 1500); } };
+
 async function lvLoop() {
   for (;;) {
+    if (!$('#rawlv').checked) {           // 스트림 방식: 화면 글자만 가끔 받아 온다
+      if (streamUrl) { try { await fetchOsd(); } catch (e) {} }
+      await sleep(300); continue;
+    }
     if ($('#pause').checked || busy) { await sleep(200); continue; }
     busy = true;
     const low = $('#lowq').checked;
@@ -72,10 +95,10 @@ let lastOsd = 0;
 async function fetchOsd() {
   if (!$('#showosd').checked) { if (ocv.style.display !== 'none') { octx.clearRect(0, 0, W, H); ocv.style.display = 'none'; } return; }
   ocv.style.display = '';
-  if (Date.now() - lastOsd < 600) return;
+  if (Date.now() - lastOsd < 700) return;
   lastOsd = Date.now();
   const r = await fetch('/osd', { cache: 'no-store' });
-  if (r.status !== 200) return;
+  if (r.status !== 200) { octx.clearRect(0, 0, W, H); return; }   // 화면 끄기 중 (204) 에는 겹칠 것이 없다
   const b = new Uint8Array(await r.arrayBuffer());
   const dv = new DataView(b.buffer);
   const d = oimg.data; d.fill(0);
@@ -100,7 +123,7 @@ $('#shoot').onclick = async () => { await key('s1', 'push'); await sleep(700); a
 
 // 라이브 뷰를 누르면 그 자리에 터치 (터치 AF 등). 캔버스 표시 크기를 카메라 화면 720x480 으로 환산
 $('#view').onclick = e => {
-  const r = cv.getBoundingClientRect();
+  const r = ($('#rawlv').checked ? cv : lvimg).getBoundingClientRect();
   const x = Math.round((e.clientX - r.left) * W / r.width), y = Math.round((e.clientY - r.top) * H / r.height);
   if (x < 0 || y < 0 || x >= W || y >= H) return;
   fetch(`/touch?x=${x}&y=${y}`).catch(() => {});
@@ -119,23 +142,41 @@ async function statusLoop() {
   }
 }
 
-// 사진
+// 사진. 작은 그림은 파일 안의 미리보기 (?thumb=1: JPG 는 EXIF, SRW 는 320x216 내장 JPEG), 누르면 1/8 크기 미리보기 (?preview=1, 810x540 쯤).
+// 원본은 "원본 내려받기" 로만 받는다 (SRW 한 장 35 MB 쯤)
+let glist = [], gidx = -1;
+function showBig(i) {
+  if (i < 0 || i >= glist.length) return;
+  gidx = i;
+  const f = glist[i], isVid = /\.mp4$/i.test(f.n);
+  $('#big').src = isVid ? '' : `/dcim/${f.n}?preview=1`;
+  $('#bigname').textContent = `${f.n}  (${(f.s / 1048576).toFixed(1)} MB)  ${i + 1} / ${glist.length}`;
+  $('#dl').href = `/dcim/${f.n}`; $('#dl').download = f.n.split('/').pop();
+  $('#viewer').classList.remove('hidden');
+}
 async function loadGallery() {
   const list = await (await fetch('/dcim', { cache: 'no-store' })).json();
+  glist = list;
   $('#gcount').textContent = `${list.length}장 (최근 200장까지)`;
   const g = $('#grid'); g.innerHTML = '';
-  for (const f of list) {
+  list.forEach((f, i) => {
     const d = document.createElement('div'); d.className = 'it';
-    const isJpg = /\.jpg$/i.test(f.n);
-    d.innerHTML = `${isJpg ? `<img loading="lazy" src="/dcim/${f.n}?thumb=1">` : `<div style="height:90px;line-height:90px">${f.n.split('.').pop()}</div>`}<div>${f.n.split('/').pop()}<br>${(f.s / 1048576).toFixed(1)} MB</div>`;
+    const isVid = /\.mp4$/i.test(f.n);
+    d.innerHTML = `${isVid ? `<div style="height:90px;line-height:90px">MP4</div>` : `<img loading="lazy" class="o${f.o || 1}" src="/dcim/${f.n}?thumb=1">`}<div>${f.n.split('/').pop()}<br>${(f.s / 1048576).toFixed(1)} MB</div>`;
     d.dataset.name = f.n;
     d.onclick = () => {
       if (selMode) { d.classList.toggle('sel'); updateSel(); return; }
-      $('#big').src = isJpg ? `/dcim/${f.n}` : ''; $('#bigname').textContent = f.n; $('#dl').href = `/dcim/${f.n}`; $('#dl').download = f.n.split('/').pop(); $('#viewer').classList.remove('hidden');
+      showBig(i);
     };
     g.appendChild(d);
-  }
+  });
 }
+$('#prev').onclick = () => showBig(gidx - 1);
+$('#next').onclick = () => showBig(gidx + 1);
+document.addEventListener('keydown', e => {
+  if ($('#viewer').classList.contains('hidden')) return;
+  if (e.key === 'ArrowLeft') showBig(gidx - 1); else if (e.key === 'ArrowRight') showBig(gidx + 1); else if (e.key === 'Escape') $('#viewer').classList.add('hidden');
+});
 // 여러 장 고르기: 선택 모드에서 누르면 고르고, 고른 것을 tar 하나로 내려받는다 (/tar?f=a,b,c)
 let selMode = false;
 function updateSel() {
@@ -173,4 +214,4 @@ async function loadActions() {
   }
 }
 
-lvLoop(); statusLoop();
+syncStream(); lvLoop(); statusLoop();

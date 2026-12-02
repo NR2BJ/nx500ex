@@ -19,14 +19,16 @@
 
 <section id="live" class="tab on">
   <div id="view">
-    <canvas id="lv" width="720" height="480"></canvas>
+    <canvas id="lv" width="720" height="480" class="hidden"></canvas>
+    <img id="lvimg" alt="">
     <canvas id="osd" width="720" height="480"></canvas>
     <div id="lvinfo"></div>
   </div>
   <div id="lvopts">
     <label><input type="checkbox" id="lowq"> 저화질 (빠름)</label>
     <label><input type="checkbox" id="pause"> 멈춤</label>
-    <label><input type="checkbox" id="fullrange" checked> 풀 레인지</label>
+    <label><input type="checkbox" id="rawlv"> 원본 (느림)</label>
+    <label id="fullrangel" class="hidden"><input type="checkbox" id="fullrange" checked> 풀 레인지</label>
     <label><input type="checkbox" id="showosd" checked> 화면 글자 겹치기</label>
   </div>
   <div id="pad">
@@ -74,7 +76,7 @@
   <div id="gtools"><button id="greload">새로 고침</button> <button id="gsel">선택 모드</button> <button id="gdl" class="hidden">선택한 것 내려받기 (tar)</button> <button id="gclear" class="hidden">선택 해제</button> <span id="gcount"></span></div>
   <p id="ghint" class="hidden">선택 모드에서는 누르면 고르고 다시 누르면 풀립니다. 내려받기는 고른 파일을 tar 하나로 묶어 줍니다 (Mac 은 더블클릭, Windows 는 7-Zip 등으로 풉니다).</p>
   <div id="grid"></div>
-  <div id="viewer" class="hidden"><img id="big" alt=""><div id="bigname"></div><a id="dl" download>원본 내려받기</a><button id="close">닫기</button></div>
+  <div id="viewer" class="hidden"><img id="big" alt=""><div id="bigname"></div><div><button id="prev">◀ 이전</button> <a id="dl" download>원본 내려받기</a> <button id="next">다음 ▶</button> <button id="close">닫기</button></div></div>
 </section>
 
 <section id="actions" class="tab">

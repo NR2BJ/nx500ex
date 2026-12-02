@@ -8,7 +8,8 @@ nav button.on { background: #4a7; color: #000; }
 .tab { display: none; padding: 8px; }
 .tab.on { display: block; }
 #view { position: relative; max-width: 960px; margin: 0 auto; cursor: crosshair; }
-#lv { width: 100%; height: auto; background: #000; display: block; border-radius: 4px; }
+#lv, #lvimg { width: 100%; height: auto; background: #000; display: block; border-radius: 4px; }
+#lvimg { aspect-ratio: 3 / 2; }
 #osd { position: absolute; left: 0; top: 0; width: 100%; height: auto; pointer-events: none; }
 #lvinfo { position: absolute; left: 6px; top: 6px; font-size: 12px; color: #fff; background: rgba(0,0,0,.5); padding: 2px 6px; border-radius: 3px; }
 #lvopts { text-align: center; padding: 6px; font-size: 14px; }
@@ -24,6 +25,8 @@ nav button.on { background: #4a7; color: #000; }
 #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
 #grid .it { background: #222; border-radius: 4px; overflow: hidden; text-align: center; font-size: 11px; }
 #grid img { width: 100%; height: 90px; object-fit: cover; display: block; background: #000; }
+#grid img.o3 { transform: rotate(180deg); } #grid img.o6 { transform: rotate(90deg); } #grid img.o8 { transform: rotate(-90deg); }
+#grid img.o6, #grid img.o8 { object-fit: contain; }
 #viewer { position: fixed; inset: 0; background: rgba(0,0,0,.95); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
 #viewer.hidden { display: none; }
 #big { max-width: 100%; max-height: 80vh; }
