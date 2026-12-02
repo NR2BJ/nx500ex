@@ -70,8 +70,10 @@ def gen_menu():
     def write(name, lines):
         with open(os.path.join(SCRIPTS, name + ".NX500"), "w", encoding="utf-8") as f:
             f.write("# 자동 생성 (tools/lut/make_luts.py, lut/luts.txt)\n" + "\n".join(lines) + "\n")
-    top = ["back|gui_ini"] + [f"page|{label} >|gui_lut_{cid}" for cid, label in cats] + ["page|사용자 >|gui_lut_user", "button|LUT 끄기|lut.sh off"]
+    top = ["back|gui_ini"] + [f"page|{label} >|gui_lut_{cid}" for cid, label in cats] + ["page|사용자 >|gui_lut_user", "page|LUT 끄기, 강도 >|gui_lut_ctl"]
     write("gui_lut", top)
+    # 끄기와 강도 (강도는 conf/lut_pct, lut.sh 가 원래 표와 섞는다. 첫 화면이 8칸으로 꽉 차서 따로 뺐다)
+    write("gui_lut_ctl", ["back|gui_lut", "button|LUT 끄기|lut.sh off", "num|LUT 강도|lut_pct|0|100|100|%|5,10,25", "button|강도 다시 적용|lut.sh again"])
     for cid, label in cats:
         items = [(r[0], r[1]) for r in rows if r[3] == cid]
         pages = pages_of(items, PER_PAGE, PER_PAGE)

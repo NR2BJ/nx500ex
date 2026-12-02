@@ -1,0 +1,5 @@
+# 자동 생성 (tools/lut/make_luts.py, lut/luts.txt)
+back|gui_lut
+button|LUT 끄기|lut.sh off
+num|LUT 강도|lut_pct|0|100|100|%|5,10,25
+button|강도 다시 적용|lut.sh again
