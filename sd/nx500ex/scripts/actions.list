@@ -27,3 +27,12 @@ t_web|웹 원격 켬/끔
 info|셔터 횟수
 screen_off|화면 끄기
 rgbhist|채널 히스토그램
+t_osd_zebra|제브라 켬/끔
+t_osd_peak|피킹 켬/끔
+t_osd_grid|격자 켬/끔
+t_osd_level|수평계 켬/끔
+t_osd_wave|웨이브폼 켬/끔
+t_osd_false|폴스 컬러 켬/끔
+t_osd_neg|네거 미리보기 켬/끔
+t_osd_spot|스팟 미터 켬/끔
+t_osd_crop|크롭 마크 켬/끔

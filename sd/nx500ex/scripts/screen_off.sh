@@ -14,7 +14,12 @@ sleep 0.3
 "$D/bin/blackout" < /dev/null > /dev/null 2>&1 &
 echo $! > /tmp/nx500ex-blackout.pid
 echo "$(date '+%Y-%m-%d %H:%M:%S') screen off" >> "$D/log/jobs.log"
-"$D/bin/nxwake" 500 14400
+# nxwake 를 뒤로 돌리고 기다린다: 이 스크립트가 밖에서 죽을 때 (다시 실행해 걷기, screen_wake) nxwake 도 같이 끝내려고.
+# (앞에서 바로 돌리면 셸만 죽고 nxwake 가 4 시간 동안 남았다. 2026-12-02 실기: 남은 것 2개)
+"$D/bin/nxwake" 500 14400 &
+WPID=$!
+trap 'kill $WPID 2>/dev/null; restore; exit 0' TERM INT HUP
+wait $WPID
 R=$?
 restore
 echo "$(date '+%Y-%m-%d %H:%M:%S') screen on (wake rc=$R)" >> "$D/log/jobs.log"; sync

@@ -7,6 +7,10 @@
  *   nxosd text "글" [초] [배율]    아래쪽에 글 한 줄 (ASCII 대문자, 숫자, 기호) 을 초 동안 보이고 끝
  *   nxosd hist [초]                R, G, B 채널별 히스토그램과 클리핑 비율 (라이브 뷰 버퍼, 0 = 죽을 때까지)
  *   nxosd box x y w h aarrggbb [초]  시험용 색 사각형
+ *   nxosd assist <깃발 파일>       화면 보조. 깃발 파일 (한 줄, 쉼표로 나눔) 을 1초마다 다시 읽어 켜진 것만 그린다. 비면 끝.
+ *                                  깃발: zebra[=문턱] peak false grid crop=<가로x1000/세로> rgb wave neg spot level[=-1]
+ *                                  (제브라, 피킹, 폴스 컬러, 삼분할 격자, 크롭 마크, 채널 히스토그램, 웨이브폼, 네거 반전 미리보기, 스팟 미터, 수평계)
+ *   시험: NXOSD_LVFILE=<NV12 파일> NXOSD_DUMP=<출력> 을 주면 X 없이 한 장만 그려 캔버스 (BGRA 720x480) 를 파일로 쓴다 (PC 에서 확인용)
  *
  * 창: override-redirect (창 관리자가 건드리지 않음), 깊이 32 비주얼이면 알파가 살아 라이브 뷰가 비친다.
  * 입력 통과: SHAPE 확장의 입력 영역을 빈 것으로 (ShapeInput). 죽을 때는 소켓이 닫히며 창도 사라진다.
@@ -14,6 +18,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -129,6 +134,8 @@ static void xconnect(void)
 }
 
 static unsigned win, gc, win_depth;
+static const char *dump_path;   /* 시험: X 없이 캔버스만 */
+static uint32_t *prev;
 static int win_x, win_y, win_w, win_h, shape_major = -1;
 static uint32_t *pix;
 
@@ -137,6 +144,7 @@ static void win_create(int x, int y, int w, int h)
 	uint32_t b[16];
 	unsigned visual = x_root_visual, cmap = 0;
 	unsigned char r[32];
+	if (dump_path) { win_x = x; win_y = y; win_w = w; win_h = h; pix = calloc((size_t)w * h, 4); return; }
 	win_depth = x_root_depth;
 	if (x_root_depth != 32 && x_argb_visual) {
 		visual = x_argb_visual; win_depth = 32; cmap = xid();
@@ -182,18 +190,18 @@ static void win_shape(const int16_t *rects, int n)
 static void win_raise(void)
 {
 	uint32_t b[3];
+	if (dump_path) return;
 	b[0] = win; b[1] = 0x40; b[2] = 0;                 /* stack-mode Above */
 	xreq(12, 0, b, 4, NULL, 0);
 }
 
-/* 캔버스 전체를 창에 올린다 (요청 길이 한도에 맞춰 띠로 나눠서) */
-static void win_flush(void)
+/* 캔버스의 y0 <= y < y1 줄을 창에 올린다 (요청 길이 한도에 맞춰 띠로 나눠서) */
+static void put_rows(int y0, int y1)
 {
-	int rows_max = (int)((x_maxreq * 4 - 24) / ((size_t)win_w * 4)), y = 0;
+	int rows_max = (int)((x_maxreq * 4 - 24) / ((size_t)win_w * 4)), y = y0;
 	if (rows_max < 1) rows_max = 1;
-	win_raise();
-	while (y < win_h) {
-		int rows = win_h - y > rows_max ? rows_max : win_h - y;
+	while (y < y1) {
+		int rows = y1 - y > rows_max ? rows_max : y1 - y;
 		uint32_t b[5];
 		b[0] = win; b[1] = gc;
 		b[2] = (uint32_t)win_w | ((uint32_t)rows << 16);
@@ -202,7 +210,32 @@ static void win_flush(void)
 		xreq(72, 2, b, 6, pix + (size_t)y * win_w, (size_t)rows * win_w * 4);   /* PutImage ZPixmap */
 		y += rows;
 	}
+}
+
+/* 캔버스 전체를 창에 올린다 */
+static void win_flush(void)
+{
+	if (dump_path) return;
+	win_raise();
+	put_rows(0, win_h);
 	xsync();
+}
+
+/* 지난번과 달라진 줄만 올린다 (전체 화면 창용). 돌려주는 값은 올린 줄 수 */
+static int win_flush_dirty(void)
+{
+	int y, n = 0, start = -1;
+	size_t rb = (size_t)win_w * 4;
+	if (dump_path) return 0;
+	if (!prev) { prev = calloc((size_t)win_w * win_h, 4); win_raise(); put_rows(0, win_h); memcpy(prev, pix, rb * win_h); xsync(); return win_h; }
+	for (y = 0; y <= win_h; y++) {
+		int diff = y < win_h && memcmp(pix + (size_t)y * win_w, prev + (size_t)y * win_w, rb) != 0;
+		if (diff && start < 0) start = y;
+		if (!diff && start >= 0) { put_rows(start, y); memcpy(prev + (size_t)start * win_w, pix + (size_t)start * win_w, rb * (y - start)); n += y - start; start = -1; }
+	}
+	win_raise();
+	xsync();
+	return n;
 }
 
 /* ---------- 그리기 ---------- */
@@ -260,9 +293,20 @@ static unsigned char *lv_map[NLV];
 static unsigned lv_hash[NLV];
 static int lv_cur = -1;
 
+static unsigned char *lv_file;
+
 static void lv_init(void)
 {
-	int fd = open("/dev/mem", O_RDONLY | O_SYNC), i;
+	int fd, i;
+	if (getenv("NXOSD_LVFILE")) {
+		FILE *f = fopen(getenv("NXOSD_LVFILE"), "rb");
+		if (!f) die("NXOSD_LVFILE");
+		lv_file = malloc(FRAME_SIZE);
+		if (fread(lv_file, 1, FRAME_SIZE, f) != FRAME_SIZE) die("lv file short");
+		fclose(f);
+		return;
+	}
+	fd = open("/dev/mem", O_RDONLY | O_SYNC);
 	if (fd < 0) die("/dev/mem");
 	for (i = 0; i < NLV; i++) {
 		off_t pa = LV_ADDR[i] & ~(off_t)4095;
@@ -275,6 +319,7 @@ static void lv_init(void)
 static unsigned char *lv_pick(void)
 {
 	int i, j, pass;
+	if (lv_file) return lv_file;
 	for (pass = 0; pass < 2; pass++) {
 		for (i = 0; i < NLV; i++) {
 			unsigned h = 0;
@@ -393,6 +438,8 @@ static int mode_hist(double sec)
 	return 0;
 }
 
+#include "assist.inc"
+
 int main(int argc, char **argv)
 {
 	struct sigaction sa;
@@ -401,7 +448,8 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
 	if (getenv("NXOSD_V") || !strcmp(argv[1], "info")) x_verbose = 1;
-	xconnect();
+	dump_path = getenv("NXOSD_DUMP");
+	if (dump_path) { x_w = 720; x_h = 480; } else xconnect();
 	if (!strcmp(argv[1], "info")) {
 		unsigned char r[32]; uint32_t b[1] = { 5 };
 		printf("root 0x%x %ux%u depth %u visual 0x%x argb_visual 0x%x maxreq %u\n", x_root, x_w, x_h, x_root_depth, x_root_visual, x_argb_visual, x_maxreq);
@@ -413,6 +461,8 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[1], "countdown")) mode_countdown(argc > 2 ? atoi(argv[2]) : 5);
 	else if (!strcmp(argv[1], "text")) mode_text(argc > 2 ? argv[2] : "NXOSD", argc > 3 ? atof(argv[3]) : 3, argc > 4 ? atoi(argv[4]) : 3);
 	else if (!strcmp(argv[1], "hist")) mode_hist(argc > 2 ? atof(argv[2]) : 0);
+	else if (!strcmp(argv[1], "assist") && argc > 2) mode_assist(argv[2]);
+	else if (!strcmp(argv[1], "probe")) mode_probe(argc > 2 ? atoi(argv[2]) : 0);
 	else if (!strcmp(argv[1], "box") && argc >= 7) mode_box(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), (uint32_t)strtoul(argv[6], NULL, 16), argc > 7 ? atof(argv[7]) : 3);
 	else return 1;
 	if (x_errors) fprintf(stderr, "nxosd: X errors %d\n", x_errors);

@@ -1,0 +1,10 @@
+# 화면 보조 (bin/nxosd assist). 여러 개를 함께 켤 수 있다
+back|gui_ini
+checkbox|제브라 (날아간 곳)|osd_zebra.sh
+checkbox|피킹 (초점 맞은 곳)|osd_peak.sh
+checkbox|삼분할 격자|osd_grid.sh
+checkbox|수평계|osd_level.sh
+checkbox|채널 히스토그램|osd_rgb.sh
+checkbox|웨이브폼|osd_wave.sh
+page|더 보기 >|gui_osd2
+button|모두 끄기|osd_off.sh

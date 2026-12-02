@@ -1,0 +1,10 @@
+# 크롭 마크의 비율 (누르면 그 비율로 크롭 마크를 켠다)
+back|gui_osd2
+button|16:9|osd_set.sh crop 1778
+button|2.39:1 (시네마)|osd_set.sh crop 2390
+button|1.85:1|osd_set.sh crop 1850
+button|2:1|osd_set.sh crop 2000
+button|1:1|osd_set.sh crop 1000
+button|4:3|osd_set.sh crop 1333
+button|5:4|osd_set.sh crop 1250
+button|4:5 (세로)|osd_set.sh crop 800

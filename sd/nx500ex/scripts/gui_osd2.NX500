@@ -1,0 +1,8 @@
+back|gui_osd
+checkbox|폴스 컬러 (밝기 대역)|osd_false.sh
+checkbox|스팟 미터 (가운데)|osd_spot.sh
+checkbox|네거 미리보기|osd_neg.sh
+checkbox|크롭 마크|osd_crop.sh
+page|크롭 비율 >|gui_osd_crop
+num|제브라 문턱|osd_zebra|50|100|92|%|1,5
+num|수평계 방향 (2=뒤집기)|osd_level|1|2|1||1
