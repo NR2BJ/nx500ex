@@ -2,3 +2,6 @@ back|gui_shoot
 button|인터벌 시작|interval.sh
 num|간격|iv_sec|2|3600|10|초|1,10,60
 num|장수|iv_count|0|9999|0||1,5,10|0:계속
+num|시작 지연|iv_delay|0|3600|0|초|1,10,60
+num|점점 밝게 (1/3 스톱)|iv_ramp_up|0|30|0|칸|1,3
+num|점점 어둡게 (1/3 스톱)|iv_ramp_dn|0|30|0|칸|1,3
