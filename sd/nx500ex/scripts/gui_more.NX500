@@ -2,5 +2,7 @@ back|gui_ini
 page|네트워크 >|gui_net
 button|셔터 횟수|info.sh
 button|화면 끄기|screen_off.sh
+checkbox|자동 화면 끄기|screen_auto.sh
+num|자동 끄기 시간|screen_auto_sec|10|3600|60|초|10,60
 checkbox|진단 기록|debug.sh
 page|키 설정 >|gui_keys
