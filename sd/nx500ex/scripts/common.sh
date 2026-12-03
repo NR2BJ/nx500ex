@@ -89,6 +89,7 @@ jog_shutter_to() {
 # 화면 끄기 (screen_off.sh 의 검은 창) 가 떠 있으면 걷는다. 검은 창이 있으면 다이얼 클릭 (st key jog) 이 안 먹는다 (2026-10-26 실기)
 screen_wake() {
   for _p in /proc/[0-9]*; do grep -q -a "bin/blackout" $_p/cmdline 2>/dev/null && kill ${_p#/proc/} 2>/dev/null; done
+  [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null   # 어둡게 덮개 (nxosd box) 는 이름으로 못 찾는다
   [ -f /tmp/nx500ex-screenoff.pid ] && kill $(cat /tmp/nx500ex-screenoff.pid) 2>/dev/null
   rm -f /tmp/nx500ex-screenoff.pid /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job
 }
@@ -103,11 +104,23 @@ dial() { set -- $(st cap capdtm getusr DIALMODE 2>/dev/null); echo "$3"; }
 # (st app bb lcd off 는 실기에서 rc=0 이지만 변화 없었음)
 # 화면 끄기 (screen_off.sh) 로 이미 검은 창이 떠 있으면 새로 띄우지 않고, 작업이 띄운 것 (표식 /tmp/nx500ex-blackout.job) 만 걷는다.
 # (전에는 표식 없이 pid 파일을 덮어써서, 화면 끄기 중에 작업을 돌리면 작업이 끝날 때 화면이 켜진 채 남았다. 2026-12-02 실기)
+# 덮개 띄우기 (화면 끄기, 자동 화면 끄기, 작업 중 화면 끄기가 같이 쓴다). 메뉴 "끄는 대신 어둡게" (auto/screen_dim.sh) 가 켜져 있으면
+# 검은 창 대신 반투명 검정 (nxosd box) 으로 덮어 화면이 아주 어둡게 보인다 (라이브 뷰와 카메라 표시가 conf/screen_dim_pct % 밝기로, 기본 20).
+# 어둡게 덮개는 입력을 가로채지 않는다 (검은 창은 다이얼 클릭과 녹화 키 주입을 막는다). pid 파일은 같은 것을 써서 걷는 쪽은 구분하지 않는다.
+dim_argb() { _p=$(conf_get screen_dim_pct 20 5 60); printf '0x%02X000000' $(( (100 - _p) * 255 / 100 )); }
+cover_start() {
+  if [ -f "$D/scripts/auto/screen_dim.sh" ]; then
+    "$D/bin/nxosd" box 0 0 720 480 $(dim_argb) 14400 < /dev/null > /dev/null 2>&1 &
+  else
+    "$D/bin/blackout" < /dev/null > /dev/null 2>&1 &
+  fi
+  echo $! > /tmp/nx500ex-blackout.pid
+}
 lcd_dark() {
   [ -f "$D/scripts/auto/screen_dark.sh" ] || return 0
   [ -f /tmp/nx500ex-blackout.pid ] && [ -d /proc/$(cat /tmp/nx500ex-blackout.pid) ] && return 0
-  "$D/bin/blackout" < /dev/null > /dev/null 2>&1 &
-  echo $! > /tmp/nx500ex-blackout.pid; : > /tmp/nx500ex-blackout.job; jlog "blackout on"
+  cover_start
+  : > /tmp/nx500ex-blackout.job; jlog "blackout on"
 }
 lcd_restore() {
   [ -f /tmp/nx500ex-blackout.job ] || return 0

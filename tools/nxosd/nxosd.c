@@ -435,7 +435,12 @@ static int mode_box(int x, int y, int w, int h, uint32_t c, double sec)
 	win_create(x, y, w, h);
 	fill(0, 0, w, h, c);
 	win_flush();
-	while (now() < until && !stop) usleep(100000);
+	/* 화면 어둡게 (반투명 검정 덮개) 로도 쓴다: 나중에 뜬 창 (팝업, 메뉴) 이 위로 올라오면 그것만 밝으므로 2초마다 다시 맨 위로 */
+	while (now() < until && !stop) {
+		static double last_raise;
+		usleep(100000);
+		if (now() - last_raise > 2.0) { win_raise(); xsync(); last_raise = now(); }
+	}
 	return 0;
 }
 

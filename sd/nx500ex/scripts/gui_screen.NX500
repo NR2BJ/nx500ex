@@ -1,0 +1,8 @@
+back|gui_more
+button|화면 끄기|screen_off.sh
+checkbox|자동 화면 끄기|screen_auto.sh
+num|자동 끄기 시간|screen_auto_sec|2|3600|60|초|1,10,60
+checkbox|작업 중 화면 끄기|screen_dark.sh
+checkbox|끄는 대신 어둡게|screen_dim.sh
+checkbox|항상 어둡게|screen_dimhold.sh
+num|어둡게 밝기|screen_dim_pct|5|60|20|%|1,5,10

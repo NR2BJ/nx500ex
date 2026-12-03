@@ -27,6 +27,8 @@ t_web|웹 원격 켬/끔
 info|셔터 횟수
 screen_off|화면 끄기
 t_screen_auto|자동 화면 끄기 켬/끔
+t_screen_dim|끄는 대신 어둡게 켬/끔
+t_screen_dimhold|항상 어둡게 켬/끔
 rgbhist|채널 히스토그램
 t_osd_zebra|제브라 켬/끔
 t_osd_peak|피킹 켬/끔
