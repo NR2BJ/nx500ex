@@ -1,0 +1,10 @@
+# 자동 생성 (tools/ipc/make_base.py)
+back|gui_base
+button|부드럽게|base.sh tone soft
+button|플랫|base.sh tone flat
+button|강하게|base.sh tone hard
+button|아주 강하게|base.sh tone hard2
+button|그림자 살리기|base.sh tone shadow
+button|하이라이트 살리기|base.sh tone highlight
+button|페이드|base.sh tone fade
+button|톤 끄기|base.sh tone off

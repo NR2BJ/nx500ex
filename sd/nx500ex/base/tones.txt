@@ -1,0 +1,9 @@
+# 자동 생성 (tools/ipc/make_base.py). id|표시 이름
+soft|부드럽게
+flat|플랫
+hard|강하게
+hard2|아주 강하게
+shadow|그림자 살리기
+highlight|하이라이트 살리기
+fade|페이드
+stock|순정 곡선 (확인용)
