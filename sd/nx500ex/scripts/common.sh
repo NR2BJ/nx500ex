@@ -91,7 +91,7 @@ screen_wake() {
   for _p in /proc/[0-9]*; do grep -q -a "bin/blackout" $_p/cmdline 2>/dev/null && kill ${_p#/proc/} 2>/dev/null; done
   [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null   # 어둡게 덮개 (nxosd box) 는 이름으로 못 찾는다
   [ -f /tmp/nx500ex-screenoff.pid ] && kill $(cat /tmp/nx500ex-screenoff.pid) 2>/dev/null
-  rm -f /tmp/nx500ex-screenoff.pid /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job
+  rm -f /tmp/nx500ex-screenoff.pid /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job /tmp/nx500ex-blackout.dim
 }
 # 무음 셔터: 실제 노출이 약 0.2 초에서 멈춘다. 1/5 까지는 맞고, 1/4 는 약 0.2 스톱 모자라고, 그보다 느리면 모두 약 0.2 초,
 # 수 초 이상은 사진이 깨진다 (2026-10-19 RAW 실측, ISO 100 F22 1/10 ~ 2초 14장). 1/5 (셔터 값 37) 보다 느리면 거부
@@ -111,7 +111,9 @@ dim_argb() { _p=$(conf_get screen_dim_pct 20 5 60); printf '0x%02X000000' $(( (1
 cover_start() {
   if [ -f "$D/scripts/auto/screen_dim.sh" ]; then
     "$D/bin/nxosd" box 0 0 720 480 $(dim_argb) 14400 < /dev/null > /dev/null 2>&1 &
+    : > /tmp/nx500ex-blackout.dim   # 화면 보조 (nxosd assist) 가 이 표식을 보고 쉬지 않고 계속 그린다
   else
+    rm -f /tmp/nx500ex-blackout.dim
     "$D/bin/blackout" < /dev/null > /dev/null 2>&1 &
   fi
   echo $! > /tmp/nx500ex-blackout.pid
@@ -125,7 +127,7 @@ lcd_dark() {
 lcd_restore() {
   [ -f /tmp/nx500ex-blackout.job ] || return 0
   [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null
-  rm -f /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job
+  rm -f /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job /tmp/nx500ex-blackout.dim
 }
 # 드라이브: 작업 동안 단사로 바꾸고 끝나면 되돌린다.
 # 연사 상태에서 셔터를 누르는 동안(st 한 번에 0.3~1초) 2~4장씩 찍히고, 카메라가 그것을 연사 묶음으로 보여 주고,

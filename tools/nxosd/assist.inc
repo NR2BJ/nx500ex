@@ -321,7 +321,8 @@ static int mode_assist(const char *flagfile)
 			next_load = t0 + 1.0;
 		}
 		memset(pix, 0, (size_t)win_w * win_h * 4);
-		if (access("/tmp/nx500ex-blackout.pid", F_OK) == 0) { win_flush_dirty(); usleep(500000); continue; }   /* 화면 끄기 중에는 아무것도 안 그림 */
+		/* 화면 끄기 중에는 아무것도 안 그림. 끄는 대신 어둡게 (덮개가 반투명) 일 때는 화면이 보이므로 그대로 그린다 (덮개 아래에서 같이 어두워짐) */
+		if (access("/tmp/nx500ex-blackout.pid", F_OK) == 0 && access("/tmp/nx500ex-blackout.dim", F_OK) != 0) { win_flush_dirty(); usleep(500000); continue; }
 		f = lv_pick();
 		dynamic = fl.zebra || fl.peak || fl.falsec || fl.rgb || fl.wave || fl.neg || fl.spot || fl.level;
 		/* 라이브 뷰가 멈춰 있으면 (재생 화면, 노출 중) 아무것도 안 그린다. 전에는 마지막 프레임의 빗금이 재생 화면 위에 남았다 (2026-12-02 사용자 실기) */

@@ -210,10 +210,54 @@ static void win_shape(const int16_t *rects, int n)
 	xreq((unsigned char)shape_major, 1, b, 4, rects, (size_t)n * 8);
 }
 
+/* 화면 어둡게 덮개 (화면 전체를 덮는 box) 가 자기 창 번호와 pid 를 여기 적는다.
+ * 다른 nxosd 창 (수평계, 피킹, 글자) 은 맨 위가 아니라 덮개 바로 아래로 올라가 같이 어두워진다.
+ * 예전에는 양쪽이 번갈아 맨 위로 올라와 nxosd 그림만 밝게 남았다 (2026-12-03 사용자 확인) */
+#define COVER_FILE "/tmp/nxosd-cover"
+
+static unsigned cover_win(void)
+{
+	char t[64], proc[32];
+	unsigned w = 0; int pid = 0, n, fd = open(COVER_FILE, O_RDONLY);
+	if (fd < 0) return 0;
+	n = (int)read(fd, t, sizeof t - 1); close(fd);
+	if (n <= 0) return 0;
+	t[n] = 0;
+	if (sscanf(t, "%x %d", &w, &pid) != 2 || !w || w == win) return 0;
+	snprintf(proc, sizeof proc, "/proc/%d", pid);
+	if (access(proc, F_OK)) return 0;                  /* 덮개가 죽고 파일만 남은 경우 */
+	return w;
+}
+
+static void cover_mark(int on)
+{
+	char t[64];
+	if (on) {
+		int fd = open(COVER_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (fd < 0) return;
+		snprintf(t, sizeof t, "%x %d\n", win, (int)getpid());
+		if (write(fd, t, strlen(t)) < 0) { /* 못 적으면 예전처럼 동작 */ }
+		close(fd);
+	} else {
+		unsigned w = 0; int fd = open(COVER_FILE, O_RDONLY), n;
+		if (fd < 0) return;
+		n = (int)read(fd, t, sizeof t - 1); close(fd);
+		if (n > 0) { t[n] = 0; sscanf(t, "%x", &w); }
+		if (w == win) unlink(COVER_FILE);              /* 다른 덮개가 덮어쓴 표식은 두고 간다 */
+	}
+}
+
 static void win_raise(void)
 {
-	uint32_t b[3];
+	uint32_t b[4];
+	unsigned cw;
 	if (dump_path) return;
+	cw = cover_win();
+	if (cw) {
+		b[0] = win; b[1] = 0x20 | 0x40; b[2] = cw; b[3] = 1;   /* sibling = 덮개, stack-mode Below: 덮개 바로 아래 */
+		xreq(12, 0, b, 5, NULL, 0);
+		return;
+	}
 	b[0] = win; b[1] = 0x40; b[2] = 0;                 /* stack-mode Above */
 	xreq(12, 0, b, 4, NULL, 0);
 }
@@ -432,7 +476,9 @@ static int mode_text(const char *msg, double sec, int s)
 static int mode_box(int x, int y, int w, int h, uint32_t c, double sec)
 {
 	double until = now() + sec;
+	int cover = x <= 0 && y <= 0 && x + w >= (int)x_w && y + h >= (int)x_h;   /* 화면 전체를 덮으면 덮개 */
 	win_create(x, y, w, h);
+	if (cover) cover_mark(1);
 	fill(0, 0, w, h, c);
 	win_flush();
 	/* 화면 어둡게 (반투명 검정 덮개) 로도 쓴다: 나중에 뜬 창 (팝업, 메뉴) 이 위로 올라오면 그것만 밝으므로 2초마다 다시 맨 위로 */
@@ -441,6 +487,7 @@ static int mode_box(int x, int y, int w, int h, uint32_t c, double sec)
 		usleep(100000);
 		if (now() - last_raise > 2.0) { win_raise(); xsync(); last_raise = now(); }
 	}
+	if (cover) cover_mark(0);
 	return 0;
 }
 

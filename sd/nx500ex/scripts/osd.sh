@@ -4,7 +4,7 @@
 # 이름: zebra (값 = 밝기 문턱 0~255) peak false grid crop (값 = 가로/세로 x 1000) rgb wave neg spot level (값 = 방향:좌우 영점:앞뒤 영점. 방향 1 그대로, 2 뒤집기)
 # 켜 둔 것의 목록은 /tmp/nx500ex-osd.flags 한 줄 (쉼표로 구분). nxosd 가 1초마다 다시 읽고, 비면 스스로 끝난다.
 # 메뉴 체크박스는 osd_<이름>.sh / off_osd_<이름>.sh 가 이 스크립트를 부른다 (켠 것은 scripts/auto 에 남아 다음 부팅에도 켜진다).
-# 화면 끄기 (blackout) 중에는 nxosd 가 그리기를 쉰다. 값은 표시용 라이브 뷰 기준이라 RAW 와는 다를 수 있다.
+# 화면 끄기 (blackout) 중에는 nxosd 가 그리기를 쉰다 (끄는 대신 어둡게일 때는 쉬지 않고, 덮개 아래에서 같이 어두워진다). 값은 표시용 라이브 뷰 기준이라 RAW 와는 다를 수 있다.
 . "${NX500EX:-/mnt/mmc/nx500ex}/scripts/common.sh"
 FLAGS=/tmp/nx500ex-osd.flags
 PID=/tmp/nx500ex-osd.pid

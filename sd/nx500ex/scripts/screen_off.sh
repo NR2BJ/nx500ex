@@ -6,7 +6,7 @@
 # 카메라 자체 절전 (자동 전원 끄기) 은 그대로 돈다. 안전: 최대 4 시간 뒤에는 키가 없어도 걷는다. 이미 덮는 중이면 걷는 쪽으로 동작.
 . "${NX500EX:-/mnt/mmc/nx500ex}/scripts/common.sh"
 PID=/tmp/nx500ex-screenoff.pid
-restore() { [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null; rm -f /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job $PID; }
+restore() { [ -f /tmp/nx500ex-blackout.pid ] && kill $(cat /tmp/nx500ex-blackout.pid) 2>/dev/null; rm -f /tmp/nx500ex-blackout.pid /tmp/nx500ex-blackout.job /tmp/nx500ex-blackout.dim $PID; }
 if [ -f $PID ] && [ -d /proc/$(cat $PID) ]; then
   kill $(cat $PID) 2>/dev/null; restore; exit 0
 fi
