@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# 기반 톤 프로필 만들기: sd/nx500ex/base/tone/<id>.txt (색 처리 로더의 gamma.txt 내용) 와 메뉴 scripts/gui_base*.NX500, base/tones.txt.
+# 기반 톤과 색 프로필 만들기: sd/nx500ex/base/tone/<id>.txt (색 처리 로더의 gamma.txt 내용), base/color/<id>.txt (color.txt 가운데 R2Y 와 SE.
+# CC 는 카메라에서 bin/nxcc 가 그때그때의 값으로 채운다), 메뉴 scripts/gui_base*.NX500, 이름 목록 base/tones.txt, base/colors.txt.
 # 사용: python3 tools/ipc/make_base.py   (저장소 루트에서. 표준 라이브러리만 씀)
 #
 # 순정 톤 커브 (2026-12-03 실기, 정지 사진용 레지스터 0xbb71f228 되읽기. docs/research/2026-12-03-ipc-loader-field-test.md 6장):
@@ -52,6 +53,36 @@ TONES = [
 ]
 
 
+# 색: R2Y (톤 커브 뒤 RGB -> YCbCr, 256 이 1.0) 와 SE (CbCr 2x2, 128 이 1.0). 순정은 R2Y 77,150,29 / -48,-95,143 / 143,-120,-23, SE 128,0,0,128.
+# 흑백 필터는 SE 를 0 으로 (색을 지움) 하고 R2Y 의 밝기 줄을 필터 색 쪽으로 기울인다 (합 256). 빨강 필터 값은 12-03 낮 실기에서 쓴 것.
+R2Y_STOCK = [77, 150, 29, -48, -95, 143, 143, -120, -23]
+
+
+def sat(pct):
+    v = int(round(128 * pct / 100.0))
+    return R2Y_STOCK, [v, 0, 0, v]
+
+
+def mono(r, g, b):
+    return [r, g, b] + R2Y_STOCK[3:], [0, 0, 0, 0]
+
+
+COLORS = [
+    ("sat75", "채도 낮게", sat(75)),
+    ("sat125", "채도 높게", sat(125)),
+    ("mono", "흑백", mono(77, 150, 29)),
+    ("mono_y", "흑백 노랑 필터", mono(102, 154, 0)),
+    ("mono_o", "흑백 주황 필터", mono(154, 102, 0)),
+    ("mono_r", "흑백 빨강 필터", mono(230, 26, 0)),
+    ("mono_g", "흑백 초록 필터", mono(38, 205, 13)),
+]
+IJ = ["00", "01", "02", "10", "11", "12", "20", "21", "22"]
+
+
+def color_txt(r2y, se):
+    return "".join("R2Y_MAT_%s %d\n" % (n, v) for n, v in zip(IJ, r2y)) + "".join("SE_MAT_%s %d\n" % (n, v) for n, v in zip(["00", "01", "10", "11"], se))
+
+
 def anchors(f):
     e = 1e-4
     slope0 = (f(e) - f(0)) / e
@@ -89,9 +120,19 @@ def main():
     write(os.path.join(tone_dir, "stock.txt"), gamma_txt(Y_STOCK))          # 확인용: 넣어도 순정과 같아야 한다
     lst.append("stock|순정 곡선 (확인용)\n")
     write(os.path.join(ROOT, "base", "tones.txt"), "# 자동 생성 (tools/ipc/make_base.py). id|표시 이름\n" + "".join(lst))
+    color_dir = os.path.join(ROOT, "base", "color")
+    os.makedirs(color_dir, exist_ok=True)
+    for n in os.listdir(color_dir):
+        if n.endswith(".txt"):
+            os.remove(os.path.join(color_dir, n))
+    for cid, label, (r2y, se) in COLORS:
+        write(os.path.join(color_dir, cid + ".txt"), color_txt(r2y, se))
+    write(os.path.join(ROOT, "base", "colors.txt"), "# 자동 생성 (tools/ipc/make_base.py). id|표시 이름\n" + "".join("%s|%s\n" % (c, l) for c, l, _ in COLORS))
     head = "# 자동 생성 (tools/ipc/make_base.py)\n"
+    write(os.path.join(ROOT, "scripts", "gui_base_color.NX500"),
+          head + "back|gui_base\n" + "".join("button|%s|base.sh color %s\n" % (label, cid) for cid, label, _ in COLORS) + "button|색 끄기|base.sh color off\n")
     write(os.path.join(ROOT, "scripts", "gui_base.NX500"),
-          head + "back|gui_ini\npage|톤 >|gui_base_tone\nbutton|톤과 색 끄기|base.sh off\nbutton|지금 설정 보기|base.sh show\n")
+          head + "back|gui_ini\npage|톤 >|gui_base_tone\npage|색 >|gui_base_color\nbutton|톤과 색 끄기|base.sh off\nbutton|지금 설정 보기|base.sh show\n")
     write(os.path.join(ROOT, "scripts", "gui_base_tone.NX500"),
           head + "back|gui_base\n" + "".join("button|%s|base.sh tone %s\n" % (label, tid) for tid, label, _ in TONES) + "button|톤 끄기|base.sh tone off\n")
 

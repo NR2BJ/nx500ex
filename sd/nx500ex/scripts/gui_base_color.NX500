@@ -1,0 +1,10 @@
+# 자동 생성 (tools/ipc/make_base.py)
+back|gui_base
+button|채도 낮게|base.sh color sat75
+button|채도 높게|base.sh color sat125
+button|흑백|base.sh color mono
+button|흑백 노랑 필터|base.sh color mono_y
+button|흑백 주황 필터|base.sh color mono_o
+button|흑백 빨강 필터|base.sh color mono_r
+button|흑백 초록 필터|base.sh color mono_g
+button|색 끄기|base.sh color off

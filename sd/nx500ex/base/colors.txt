@@ -1,0 +1,8 @@
+# 자동 생성 (tools/ipc/make_base.py). id|표시 이름
+sat75|채도 낮게
+sat125|채도 높게
+mono|흑백
+mono_y|흑백 노랑 필터
+mono_o|흑백 주황 필터
+mono_r|흑백 빨강 필터
+mono_g|흑백 초록 필터
