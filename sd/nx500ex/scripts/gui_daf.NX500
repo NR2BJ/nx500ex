@@ -1,0 +1,6 @@
+# 어두운 곳 AF (scripts/dark_af.sh). 삼각대용, 40초쯤
+back|gui_shoot2
+button|초점 찾고 잠금|dark_af.sh
+button|초점 잠금 풀기|dark_af.sh off
+num|재는 영역|dark_af_area|20|90|33|%|10,20
+button|작업 중단|job_stop.sh

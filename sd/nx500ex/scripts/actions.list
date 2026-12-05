@@ -41,3 +41,5 @@ t_osd_spot|스팟 미터 켬/끔
 t_osd_crop|크롭 마크 켬/끔
 lvsnap|라이브 뷰 스냅
 t_s1lock|반셔터 고정 켬/끔
+dark_af|어두운 곳 AF (찾고 잠금)
+dark_af_off|어두운 곳 AF 잠금 풀기

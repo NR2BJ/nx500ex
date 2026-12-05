@@ -1,5 +1,6 @@
 back|gui_shoot
 page|모션 감지 촬영 >|gui_motion
 button|라이브 뷰 스냅|lvsnap.sh
+page|어두운 곳 AF >|gui_daf
 checkbox|작업 중 화면 끄기|screen_dark.sh
 checkbox|재생 화면 묶기|group.sh
