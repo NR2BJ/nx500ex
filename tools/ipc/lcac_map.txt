@@ -1,0 +1,21 @@
+LCAC_R_SCALE               off 0x004 size 4 bits 16..25 (w 10)
+LCAC_CH_CORRECTION_ON      off 0x004 size 4 bits 12..12 (w 1)
+LCAC_B_SCALE               off 0x004 size 4 bits 0..9 (w 10)
+LCAC_SIG                   off 0x008 size 2 whole
+LCAC_R_SHIFT_P1            off 0x030 size 2 whole
+LCAC_R_SHIFT_P2            off 0x032 size 2 whole
+LCAC_R_SHIFT_P3            off 0x034 size 2 whole
+LCAC_R_SHIFT_P4            off 0x036 size 2 whole
+LCAC_R_SHIFT_P5            off 0x038 size 2 whole
+LCAC_R_SHIFT_P6            off 0x03a size 2 whole
+LCAC_R_SHIFT_P7            off 0x03c size 2 whole
+LCAC_R_SHIFT_P8            off 0x03e size 2 whole
+LCAC_B_SHIFT_P1            off 0x040 size 2 whole
+LCAC_B_SHIFT_P2            off 0x042 size 2 whole
+LCAC_B_SHIFT_P3            off 0x044 size 2 whole
+LCAC_B_SHIFT_P4            off 0x046 size 2 whole
+LCAC_B_SHIFT_P5            off 0x048 size 2 whole
+LCAC_B_SHIFT_P6            off 0x04a size 2 whole
+LCAC_B_SHIFT_P7            off 0x04c size 2 whole
+LCAC_B_SHIFT_P8            off 0x04e size 2 whole
+calls 20 last call at 0x80393100

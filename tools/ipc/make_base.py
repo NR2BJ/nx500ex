@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # 기반 톤과 색 프로필 만들기: sd/nx500ex/base/tone/<id>.txt (색 처리 로더의 gamma.txt 내용), base/color/<id>.txt (color.txt 가운데 R2Y 와 SE.
-# CC 는 카메라에서 bin/nxcc 가 그때그때의 값으로 채운다), 메뉴 scripts/gui_base*.NX500, 이름 목록 base/tones.txt, base/colors.txt.
+# CC 는 카메라에서 bin/nxcc 가 그때그때의 값으로 채운다), 메뉴 scripts/gui_base*.NX500, 이름 목록 base/tones.txt, base/colors.txt,
+# 선명화 프로필 목록 base/sharps.txt (값은 bin/nxee 에 넘기는 비율 셋).
 # 사용: python3 tools/ipc/make_base.py   (저장소 루트에서. 표준 라이브러리만 씀)
 #
 # 순정 톤 커브 (2026-12-03 실기, 정지 사진용 레지스터 0xbb71f228 되읽기. docs/research/2026-12-03-ipc-loader-field-test.md 6장):
@@ -78,6 +79,19 @@ COLORS = [
 ]
 IJ = ["00", "01", "02", "10", "11", "12", "20", "21", "22"]
 
+# 선명화: bin/nxee 가 정지 사진용 선명화 표의 모든 ISO 줄에 곱하는 비율 (세기 %, 넘침 한계 %, 노이즈 문턱 %). 100 100 100 이 순정.
+#   세기 0 이면 선명화가 꺼진다. 한계를 낮추면 테두리의 밝고 어두운 띠 (넘침) 가 줄고, 문턱을 올리면 잔결과 노이즈에는 선명화가 걸리지 않는다
+#   (2026-12-05 실기: ISO 1600 에서 가운데 영역의 라플라시안 표준편차가 순정 6.2, 세기 0 은 2.3, 세기 60 한계 40 은 4.5, 문턱 200 은 3.6).
+SHARPS = [
+    ("none", "선명화 없음", (0, 100, 100)),
+    ("low", "약하게", (50, 100, 100)),
+    ("soft", "부드럽게 (띠 적게)", (70, 40, 100)),
+    ("smooth", "매끈하게 (잔결 덜)", (100, 100, 200)),
+    ("fine", "잔결 살리기", (100, 100, 50)),
+    ("high", "강하게", (140, 100, 100)),
+    ("max", "아주 강하게", (180, 130, 100)),
+]
+
 
 def color_txt(r2y, se):
     return "".join("R2Y_MAT_%s %d\n" % (n, v) for n, v in zip(IJ, r2y)) + "".join("SE_MAT_%s %d\n" % (n, v) for n, v in zip(["00", "01", "10", "11"], se))
@@ -132,7 +146,10 @@ def main():
     write(os.path.join(ROOT, "scripts", "gui_base_color.NX500"),
           head + "back|gui_base\n" + "".join("button|%s|base.sh color %s\n" % (label, cid) for cid, label, _ in COLORS) + "button|색 끄기|base.sh color off\n")
     write(os.path.join(ROOT, "scripts", "gui_base.NX500"),
-          head + "back|gui_ini\npage|톤 >|gui_base_tone\npage|색 >|gui_base_color\nbutton|톤과 색 끄기|base.sh off\nbutton|지금 설정 보기|base.sh show\n")
+          head + "back|gui_ini\npage|톤 >|gui_base_tone\npage|색 >|gui_base_color\npage|선명화 >|gui_base_sharp\nbutton|전부 끄기 (순정)|base.sh off\nbutton|지금 설정 보기|base.sh show\n")
+    write(os.path.join(ROOT, "base", "sharps.txt"), "# 자동 생성 (tools/ipc/make_base.py). id|표시 이름|세기 % 한계 % 문턱 % (bin/nxee set 에 그대로 넘김)\n" + "".join("%s|%s|%d %d %d\n" % ((c, l) + v) for c, l, v in SHARPS))
+    write(os.path.join(ROOT, "scripts", "gui_base_sharp.NX500"),
+          head + "back|gui_base\n" + "".join("button|%s|base.sh sharp %s\n" % (label, sid) for sid, label, _ in SHARPS) + "button|선명화 순정으로|base.sh sharp off\n")
     write(os.path.join(ROOT, "scripts", "gui_base_tone.NX500"),
           head + "back|gui_base\n" + "".join("button|%s|base.sh tone %s\n" % (label, tid) for tid, label, _ in TONES) + "button|톤 끄기|base.sh tone off\n")
 

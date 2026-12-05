@@ -1,0 +1,10 @@
+# 자동 생성 (tools/ipc/make_base.py)
+back|gui_base
+button|선명화 없음|base.sh sharp none
+button|약하게|base.sh sharp low
+button|부드럽게 (띠 적게)|base.sh sharp soft
+button|매끈하게 (잔결 덜)|base.sh sharp smooth
+button|잔결 살리기|base.sh sharp fine
+button|강하게|base.sh sharp high
+button|아주 강하게|base.sh sharp max
+button|선명화 순정으로|base.sh sharp off
