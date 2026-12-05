@@ -1,4 +1,4 @@
-# 어두운 곳 AF (scripts/dark_af.sh). 삼각대용, 45초 ~ 1분 15초. 고른 영역에 무늬가 없으면 화면 전체로 맞춘다
+# 어두운 곳 AF (scripts/dark_af.sh). 삼각대용, 20 ~ 30초. 고른 영역에 무늬가 없으면 화면 전체로 맞춘다
 back|gui_shoot2
 button|초점 찾고 잠금|dark_af.sh
 button|초점 잠금 풀기|dark_af.sh off
