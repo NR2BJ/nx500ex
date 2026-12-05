@@ -10,6 +10,8 @@ crossproc|크로스 프로세스|파랑 들뜸, 빨강 대비, 채도 1.25|basic
 faded|바랜 인화|검정 들뜸, 대비와 채도 낮춤|basic
 fujigreen|후지 녹색|녹색을 청록 쪽으로 18도|basic
 polaroid|폴라로이드|따뜻하고 부드러운 하이라이트|basic
+vflat1|영상 플랫 (약하게)|대비 0.76 배, 그림자 조금 들뜸. 복원 큐브 있음|basic
+vflat2|영상 플랫 (강하게)|대비 0.60 배. 복원 큐브 있음|basic
 rl_sepia|세피아 토닝 (레시피)|흑백 위 갈색 토닝|recipe
 rl_selenium|셀레늄 토닝 (레시피)|흑백 위 그림자 자주빛|recipe
 rl_metropolis|Metropolis (레시피)|빨강 주황만 남김|recipe

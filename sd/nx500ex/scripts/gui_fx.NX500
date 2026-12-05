@@ -1,0 +1,8 @@
+# 효과 바로 가기 (scripts/fx.sh). JPEG 에만 듣는다
+back|gui_base
+button|비네팅|fx.sh vig
+button|수채화|fx.sh water
+button|스마트 필터 끔|fx.sh off
+button|색공간 갤럭시|fx.sh galaxy
+button|색공간 sRGB|fx.sh srgb
+button|지금 값 보기|fx.sh show

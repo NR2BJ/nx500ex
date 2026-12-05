@@ -7,6 +7,7 @@
                            커서 저장소에는 두지 않고 이 스크립트로 다시 만든다.
   <id>.bin                 표 17 자리 하나 (참고, 미리보기용)
   luts.txt                 메뉴 룩 목록 id|이름|설명 (add_cube.py 가 뒤에 덧붙인다)
+  restore/<id>_restore.cube 영상용 플랫 룩 (looks.py VIDEO_LOOKS) 을 편집기에서 원래 대비로 되돌리는 33 격자 큐브
   cal_*.bin, cal_*_a/_b    검증 룩 (looks.py CAL, 순정 표 합성 없음). lutcal.sh 가 cal.txt 순서로 찍는다
 scripts/gui_lut*.NX500 (luts.txt 로 생성), dumps/lut/preview/<id>.png, preview_sheet.png.
 사용: cd ~/Documents/pixi && pixi run -e toy python ~/Documents/nx500ex/tools/lut/make_luts.py
@@ -116,6 +117,16 @@ def write_look(rid, fn, dump, compose, preview_img=None):
         out.save(os.path.join(PREVIEW, rid + ".png"))
         return out
 
+def write_restore_cube(rid, name, inv, size=33):
+    """편집기 (Resolve, Premiere, FCP 등) 용 복원 큐브. 플랫으로 찍은 영상에 씌우면 원래 대비로 돌아온다. R 이 가장 빠른 축 (.cube 관례)"""
+    ax = np.linspace(0.0, 1.0, size)
+    b, g, r = np.meshgrid(ax, ax, ax, indexing="ij")
+    out = np.clip(inv(np.stack([r, g, b], -1).reshape(-1, 3)), 0, 1)
+    with open(os.path.join(LUTDIR, "restore", rid + "_restore.cube"), "w", encoding="ascii", newline="\n") as f:
+        f.write(f"# nx500ex {rid} restore: flat footage -> normal contrast (full range in, full range out)\n")
+        f.write(f'TITLE "nx500ex {rid} restore"\nLUT_3D_SIZE {size}\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n')
+        f.write("\n".join("%.5f %.5f %.5f" % tuple(v) for v in out) + "\n")
+
 def main():
     os.makedirs(LUTDIR, exist_ok=True); os.makedirs(PREVIEW, exist_ok=True)
     dump = open(DUMP, "rb").read()
@@ -128,6 +139,12 @@ def main():
         tiles.append((rid, write_look(rid, fn, dump, True, img)))
         rows.append((rid, name, desc, "basic"))
         print(f"{rid:11s} {name}")
+    os.makedirs(os.path.join(LUTDIR, "restore"), exist_ok=True)
+    for rid, name, desc, fn, inv in looks.VIDEO_LOOKS:
+        tiles.append((rid, write_look(rid, fn, dump, True, img)))
+        rows.append((rid, name, desc, "basic"))
+        write_restore_cube(rid, name, inv)
+        print(f"{rid:11s} {name} (+ 복원 큐브)")
     for rid, name, desc, fn in looks.RECIPE_LOOKS:
         write_look(rid, fn, dump, True, img)
         rows.append((rid, name, desc, "recipe"))

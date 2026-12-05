@@ -4,3 +4,5 @@ button|크로스 프로세스|lut.sh crossproc
 button|바랜 인화|lut.sh faded
 button|후지 녹색|lut.sh fujigreen
 button|폴라로이드|lut.sh polaroid
+button|영상 플랫 (약하게)|lut.sh vflat1
+button|영상 플랫 (강하게)|lut.sh vflat2

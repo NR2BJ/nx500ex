@@ -153,6 +153,27 @@ RECIPE_LOOKS = [
     ("rl_faded",      "바랜 인화 (레시피)",     "들뜬 블랙", rl_faded),
 ]
 
+# ---- 영상용 플랫 (낮은 대비). 3D LUT 는 녹화 영상에도 걸린다 (2026-12-03 실기) ----
+# 곡선은 tanh S 곡선의 역함수라 편집기에서 S 곡선 (flat_restore) 을 씌우면 원래 대비로 돌아온다. 검정 0 과 흰색 1 은 그대로 두어 코드 값을 버리지 않는다.
+# c 가 클수록 평평하다: 중간 기울기 tanh(c) / c (c 1.0 은 0.76, c 1.5 는 0.60). 채널마다 따로 걸어서 채도도 같이 낮아지고 복원 때 같이 돌아온다.
+# 한계: LUT 는 처리의 맨 끝 (8비트 YCbCr) 이라 센서의 다이내믹 레인지가 늘지는 않는다. 이미 잘린 하이라이트와 뭉개진 그림자는 못 살린다.
+def flat_curve(x, c):
+    u = (2 * np.clip(x, 0, 1) - 1) * np.tanh(c)
+    return 0.5 + np.arctanh(u) / (2 * c)
+
+def flat_restore(y, c):
+    return 0.5 + 0.5 * np.tanh(c * (2 * np.clip(y, 0, 1) - 1)) / np.tanh(c)
+
+FLAT_C = {"vflat1": 1.0, "vflat2": 1.5}
+def look_vflat1(x): return flat_curve(x, FLAT_C["vflat1"])
+def look_vflat2(x): return flat_curve(x, FLAT_C["vflat2"])
+
+# (id, 메뉴 이름, 설명, 함수, 복원 함수). make_luts.py 가 표와 함께 편집기용 복원 큐브 lut/restore/<id>_restore.cube 를 만든다
+VIDEO_LOOKS = [
+    ("vflat1", "영상 플랫 (약하게)", "대비 0.76 배, 그림자 조금 들뜸. 복원 큐브 있음", look_vflat1, lambda y: flat_restore(y, FLAT_C["vflat1"])),
+    ("vflat2", "영상 플랫 (강하게)", "대비 0.60 배. 복원 큐브 있음", look_vflat2, lambda y: flat_restore(y, FLAT_C["vflat2"])),
+]
+
 # ---- 검증 룩 (lutcal.sh 가 순서대로 찍고 lut_verify.py 가 예측과 비교한다. 순정 표를 합성하지 않은 순수 룩) ----
 def cal_hue30(x):
     return hsv_map(x, lambda h, s, v: (h + 30 / 360, s, v))

@@ -146,7 +146,7 @@ def main():
     write(os.path.join(ROOT, "scripts", "gui_base_color.NX500"),
           head + "back|gui_base\n" + "".join("button|%s|base.sh color %s\n" % (label, cid) for cid, label, _ in COLORS) + "button|색 끄기|base.sh color off\n")
     write(os.path.join(ROOT, "scripts", "gui_base.NX500"),
-          head + "back|gui_ini\npage|톤 >|gui_base_tone\npage|색 >|gui_base_color\npage|선명화 >|gui_base_sharp\nbutton|전부 끄기 (순정)|base.sh off\nbutton|지금 설정 보기|base.sh show\n")
+          head + "back|gui_ini\npage|톤 >|gui_base_tone\npage|색 >|gui_base_color\npage|선명화 >|gui_base_sharp\npage|효과 바로 가기 >|gui_fx\nbutton|전부 끄기 (순정)|base.sh off\nbutton|지금 설정 보기|base.sh show\n")
     write(os.path.join(ROOT, "base", "sharps.txt"), "# 자동 생성 (tools/ipc/make_base.py). id|표시 이름|세기 % 한계 % 문턱 % (bin/nxee set 에 그대로 넘김)\n" + "".join("%s|%s|%d %d %d\n" % ((c, l) + v) for c, l, v in SHARPS))
     write(os.path.join(ROOT, "scripts", "gui_base_sharp.NX500"),
           head + "back|gui_base\n" + "".join("button|%s|base.sh sharp %s\n" % (label, sid) for sid, label, _ in SHARPS) + "button|선명화 순정으로|base.sh sharp off\n")

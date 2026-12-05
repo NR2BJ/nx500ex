@@ -3,5 +3,6 @@ back|gui_ini
 page|톤 >|gui_base_tone
 page|색 >|gui_base_color
 page|선명화 >|gui_base_sharp
+page|효과 바로 가기 >|gui_fx
 button|전부 끄기 (순정)|base.sh off
 button|지금 설정 보기|base.sh show
